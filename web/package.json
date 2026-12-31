@@ -1,16 +1,18 @@
 {
-  "name": "web",
+  "name": "same-road-web",
   "version": "1.0.0",
   "description": "",
-  "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "vitest run",
+    "dev": "vite",
+    "build": "vite build"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
-  "type": "commonjs",
+  "type": "module",
   "dependencies": {
+    "@fontsource-variable/overpass": "^6.0.2",
     "onnxruntime-web": "^1.31.1"
   },
   "devDependencies": {
