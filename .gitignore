@@ -6,7 +6,3 @@ __pycache__/
 *.tar
 node_modules/
 web/dist/
-web/public/models/
-web/public/scenes.json
-web/public/vocab.json
-web/test/fixture.json

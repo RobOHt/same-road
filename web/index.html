@@ -35,7 +35,7 @@
 
 <section class="band grey" id="results">
   <h2>What it does to a trained model</h2>
-  <p style="max-width:760px;margin-inline:max(0px,(100% - 1180px)/2) auto">Share of next-step predictions that change for road users faster than 1 m/s, against the same weights in 32-bit with the origin at the recording car. {{n0 a.scenes}} test scenes the model never saw.</p>
+  <p style="max-width:760px;margin-inline:max(0px,(100% - 1180px)/2) auto">Share of next-step predictions that change for road users faster than 1 m/s, against the same weights in 32-bit with the origin at the recording car. The model was trained in 32-bit. {{n0 a.open["0|fp32|plain"].moving.n}} predictions from {{n0 a.scenes}} test scenes it never saw.</p>
   <p class="legend"><span>bf16</span><span class="ok">bf16, recentred</span><span class="best">bf16, recentred and split</span></p>
   <div class="chart" data-shifts>
     <!--bars-->
@@ -57,18 +57,20 @@ q, k, v = (translate(m, -c) for m in (q, k, v))
 out = attention(q.bfloat16(), k.bfloat16(), v.bfloat16())
 out = translate(out, c)</code></pre></div>
   <div><h3>The second one costs width</h3><p>Wide scenes still lose digits after that. So the distance terms and the values can go through the same kernel twice, once rounded and once as what the rounding lost. Queries, keys and values become twice as wide.</p></div>
-  <div><h3>No retraining</h3><p>Neither repair touches the weights. In fp16, recentring alone is enough here, with {{pct a.open["200|fp16|recentred"].moving.flip}} of the predictions changed at 200 m.</p></div>
-  <div class="whole"><h3>Test loss with the origin moved by 200 m, for three models from one seed</h3>
-  <div class="scroll"><table><thead><tr><th>Attention in training</th><th>32-bit</th><th>bf16</th><th>recentred</th><th>and split</th></tr></thead><tbody>
+  <div><h3>No retraining</h3><p>Neither repair touches the weights, so both work on a model that is already trained. In fp16, recentring alone is enough here, with {{pct a.open["200|fp16|recentred"].moving.flip}} of the predictions changed at 200 m.</p></div>
+  <div class="whole"><h3>Training in bf16 helps, and does not cure it</h3>
+  <p style="max-width:820px">A model trained in bf16 learns to live with some of the rounding. It still changes {{pct b.open["200|bf16|plain"].moving.flip}} of its predictions when the origin moves by 200 m, and it ended a little worse than the other two. That is one seed each, so the order could be chance. The table shows the test loss, where lower is better.</p>
+  <div class="scroll"><table><thead><tr><th>Attention in training</th><th>Run as trained, not moved</th><th>bf16, moved 200 m</th><th>recentred</th><th>and split</th></tr></thead><tbody>
   <!--rows-->
   </tbody></table></div></div>
 </section>
 
 <section class="band text">
   <h2>What this does not show</h2>
-  <ul><li>Nothing here says Waabi's own model has this problem. Their code is not public, and in 32-bit my version does what the paper promises.</li>
-  <li>My model has 1.4 million parameters and three blocks, trained for under an hour each on a laptop chip. Theirs has 3 or 30 million and saw far more data.</li></ul>
-  <ul><li>Attention alone runs in half precision here. A whole model under autocast loses more.</li>
+  <ul><li>Nothing here says Waabi's own model has this problem. Their code is not public, and in 32-bit, near the origin, my version does what the paper promises.</li>
+  <li>My model has 1.4 million parameters and three blocks, trained for about 45 minutes each on an Apple M6. Theirs has 3 or 30 million and saw far more data.</li></ul>
+  <ul><li>32-bit has its limit too. In raw city coordinates, kilometres from the origin, it changes {{pct a.open["city|fp32|plain"].moving.flip}} of the predictions, and {{pct a.open["city|fp32|recentred"].moving.flip}} once recentred.</li>
+  <li>Attention alone runs in half precision here. A whole model under autocast loses more.</li>
   <li>32-bit attention is also a repair. PyTorch's Flash kernel only accepts fp16 and bf16, so it costs that kernel. I had no Nvidia card to measure how much.</li>
   <li>The page imitates bf16 by rounding, because browsers lack it. The numbers above come from PyTorch's real bf16 and fp16.</li></ul>
 </section>

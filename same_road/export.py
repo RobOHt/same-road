@@ -33,6 +33,27 @@ def export(model, x, out):
     for name, (fake, mode) in VARIANTS.items():
         torch.onnx.export(Wrap(model, Numerics(fake=fake, **MODES[mode])), tuple(x[k] for k in NAMES), str(out / f"{name}.onnx"),
                           input_names=NAMES, output_names=["logits"], opset_version=18, dynamic_shapes=(dyn,), dynamo=True, external_data=False, verbose=False)
+        strip(str(out / f"{name}.onnx"))
+
+
+def strip(path):
+    """Remove the exporter's notes. They hold stack traces with the folder names of this computer."""
+    import onnx
+    m = onnx.load(path)
+    def clean(g):
+        for x in (*g.node, *g.value_info, *g.input, *g.output, *g.initializer, g):
+            if hasattr(x, "metadata_props"):
+                del x.metadata_props[:]
+            if hasattr(x, "doc_string"):
+                x.doc_string = ""
+    clean(m.graph)
+    for f in m.functions:
+        for n in f.node:
+            del n.metadata_props[:]
+            n.doc_string = ""
+    del m.metadata_props[:]
+    onnx.save(m, path)
+    assert str(Path.home()).encode() not in Path(path).read_bytes()
 
 
 def check(model, d, out, scenes):

@@ -12,7 +12,7 @@ export function fill(html: string): string {
   };
   const stops: [string, string][] = [['0', 'Not moved'], ['50', '50 m'], ['100', '100 m'], ['200', '200 m'], ['400', '400 m'], ['1000', '1,000 m'], ['city', 'Raw city map, km away']];
   const bars = stops.map(([k, l]) => `<div class="bar"><span>${l}</span><div>${[['plain', ''], ['recentred', 'ok'], ['split', 'best']].map(([m, c]) => { const e = `a.open["${k}|bf16|${m}"].moving.flip`; return `<i class="${c}" style="--w:{{w ${e}}}">{{pct ${e}}}</i>`; }).join('')}</div></div>`).join('');
-  const rows = [['a', '32-bit'], ['b', 'bf16'], ['c', 'bf16, recentred']].map(([m, l]) => `<tr><td>${l}</td>${['fp32|plain', 'bf16|plain', 'bf16|recentred', 'bf16|split'].map((k) => `<td>{{n3 ${m}.open["200|${k}"].all.nll}}</td>`).join('')}</tr>`).join('');
+  const rows = [['a', '32-bit', '0|fp32|plain'], ['b', 'bf16', '0|bf16|plain'], ['c', 'bf16, recentred', '0|bf16|recentred']].map(([m, l, own]) => `<tr><td>${l}</td>${[own, '200|bf16|plain', '200|bf16|recentred', '200|bf16|split'].map((k) => `<td>{{n3 ${m}.open["${k}"].all.nll}}</td>`).join('')}</tr>`).join('');
   return html.replace('<!--bars-->', bars).replace('<!--rows-->', rows).replace(/\{\{(\w+) (.+?)\}\}/g, (_, f, e) => {
     const v = new Function('a', 'b', 'c', `return ${e}`)(r.a, r.b, r.c);
     if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error(`No number for ${e}`);

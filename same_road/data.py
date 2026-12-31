@@ -126,11 +126,23 @@ def stream(path, limit):
         return
 
 
+def cut(path, n):
+    """Split converted training scenes: the first n for training, the rest for development."""
+    f = np.load(path)
+    d = {k: f[k] for k in f.files}
+    for name, part in (("train", slice(None, n)), ("dev", slice(n, None))):
+        np.savez(Path(path).with_name(f"{name}.npz"), **{k: v[part] for k, v in d.items()})
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("tar"); ap.add_argument("out"); ap.add_argument("--limit", type=int, default=10 ** 9)
+    ap.add_argument("tar", nargs="?"); ap.add_argument("out", nargs="?")
+    ap.add_argument("--cut", nargs=2, metavar=("FILE", "N"), help="split a converted file into train.npz and dev.npz"); ap.add_argument("--limit", type=int, default=10 ** 9)
     ap.add_argument("--workers", type=int, default=8)
     a = ap.parse_args()
+    if a.cut:
+        return cut(a.cut[0], int(a.cut[1]))
+    Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     rows, bad = [], []
     with ProcessPoolExecutor(a.workers) as ex:
         chunk = []

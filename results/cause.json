@@ -1,0 +1,12 @@
+{
+ "n": 64,
+ "shift": 200,
+ "moving_states": 8601,
+ "changed": {
+  "nothing": 0.00034879665155218564,
+  "distance terms": 0.6384141378909429,
+  "other query and key terms": 0.0011626555051738041,
+  "values": 0.2922915940006976,
+  "everything": 0.6663178700151144
+ }
+}
