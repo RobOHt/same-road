@@ -39,6 +39,7 @@ const play = p.locator('#play'), before = await play.textContent(); await press(
 if (!phone) { await p.locator('#shift').focus(); await p.keyboard.press('ArrowRight'); await settled(); check((await p.textContent('#far')) === '25 m', 'the slider works from the keyboard'); }
 check(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll');
 check(!(await p.content()).includes('{{'), 'no unfilled numbers');
+check(await p.evaluate(async () => { await document.fonts.ready; return [...document.fonts].some((f) => f.family.includes('Overpass') && f.status === 'loaded'); }), 'the typeface loads');
 for (const id of ['results', 'repair']) { await p.locator(`#${id}`).scrollIntoViewIfNeeded(); await p.evaluate((i) => document.getElementById(i).scrollIntoView(), id); await p.waitForTimeout(200); await shot(id); }
 await p.screenshot({ path: `${out}/${engine}-${size}-full.png`, fullPage: true });
 // what a visitor sees when things do not load
