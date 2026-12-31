@@ -20,7 +20,7 @@ All of it for every road user and for those faster than 1 m/s, because a parked 
 ## What changed, and when
 
 - **2026-12-30, 21:18.** First version, committed at 21:17. A first attempt to train had failed at once because of a shell mistake, and the real runs started a minute later. The next commit corrected a sentence that said training had already begun.
-- **21:30.** Moving road users counted separately, after a look at 32 development scenes.
+- **21:26.** Moving road users counted separately, after a look at 32 development scenes.
 - **22:50.** Splitting added, after development scenes showed what recentring left.
-- **23:46.** Test scenes scored for the first time.
-- **After that.** An independent review found that my centre for recentring averaged over later time steps, so a recentred model could see the future through its rounding errors. It also found that most of the damage comes from the small attention over each agent's own past. I made the centres causal, added the settings that keep small attentions in fp32, and trained the third model again with that recipe. The recipe was chosen on 64 development scenes. **The test scenes were then scored a second time**, so the numbers for the repairs are not from a first look. The numbers for plain bf16 and fp16 use the same code and weights as the first time.
+- **23:27 to 23:46.** Test scenes scored for the first time.
+- **After that.** An independent review found that my centre for recentring averaged over later time steps, so a recentred model could see the future through its rounding errors. It also found that most of the damage comes from the small attention over each agent's own past. I made the centres causal, added the settings that keep small attentions in fp32, and trained the third model again with that recipe. The recipe was chosen on 64 development scenes. **The test scenes were then scored a second time**, so the numbers for the repairs are not from a first look. A second review led to more careful wording and intervals for moving road users, not to a new method. The numbers for plain bf16 and fp16 use the same code and weights as the first time.

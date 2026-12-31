@@ -16,7 +16,7 @@ const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let playing = !still, clock = still ? 11 : 0, last = 0;
 
 worker.onmessage = ({ data: m }) => {
-  if (m.type === 'bytes') { if (!ref || !cur) $('status').textContent = `Loading the ${NAME[m.kind as Kind]} model, ${(m.n / 1e6).toFixed(1)} of ${(MODEL_BYTES[m.kind as Kind] / 1e6).toFixed(1)} MB`; return; }
+  if (m.type === 'bytes') { if (!ref || !cur) $('status').textContent = m.n >= MODEL_BYTES[m.kind as Kind] ? 'Starting the model' : `Loading the ${NAME[m.kind as Kind]} model, ${(m.n / 1e6).toFixed(1)} of ${(MODEL_BYTES[m.kind as Kind] / 1e6).toFixed(1)} MB`; return; }
   waiting.get(m.id)?.(m); waiting.delete(m.id);
 };
 worker.onerror = () => { dead = true; for (const f of waiting.values()) f({ type: 'error', message: DEAD }); waiting.clear(); };
@@ -31,7 +31,7 @@ async function update() {
   const mine = ++ticket, scene = at, s = scenes[at], stop = STOPS[+$<HTMLInputElement>('shift').value];
   $('far').textContent = label(stop); $('shift').setAttribute('aria-valuetext', label(stop));
   $('stage').setAttribute('aria-busy', 'true'); $('status').textContent = 'Predicting the next 5.5 seconds';
-  cur = null; off = [];
+  cur = null; off = []; $('count').textContent = '…'; $('worst').textContent = '…';
   if (!refs.has(scene)) {
     ref = null;
     const r = await ask(s.origin, 'fp32');

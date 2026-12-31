@@ -162,7 +162,8 @@ def test_recentred_half_precision_ignores_the_origin_and_plain_does_not(dt):
 
 
 @pytest.mark.parametrize("num", [Numerics(torch.float64), Numerics(torch.bfloat16), Numerics(torch.bfloat16, recentre=True),
-                                 Numerics(torch.bfloat16, recentre=True, split=True)])
+                                 Numerics(torch.bfloat16, recentre=True, split=True),
+                                 Numerics(torch.bfloat16, recentre=True, where=("map",))])
 def test_the_future_does_not_leak_not_even_through_rounding(num):
     f, s = trained_like(), scene()
     if num.dtype != torch.float64:

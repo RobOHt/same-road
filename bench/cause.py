@@ -65,7 +65,8 @@ def main():
         out["parts"][part], out["moving_states"] = go(200, a.device, Numerics(), part=part, distance=distance)
     for kind in ("map", "agents", "past"):
         out["kinds"][kind] = {str(s): go(s, a.device, Numerics(half, where=(kind,)))[0] for s in (0, 200)}
-    for name, num in (("plain", Numerics(half)), ("recentred", Numerics(half, recentre=True))):
+    for name, num in (("plain", Numerics(half)), ("recentred", Numerics(half, recentre=True)),
+                      ("mixed", Numerics(half, recentre=True, where=("map",)))):
         out["autocast"][name] = {str(s): go(s, a.device, num, autocast=True)[0] for s in (0, 200)}
     print(json.dumps(out, indent=1))
     if a.out:

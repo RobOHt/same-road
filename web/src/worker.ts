@@ -30,7 +30,7 @@ async function work({ id, scene, frame, kind, vocab, base }: Job) {
     if (id !== latest) return;
     const { paths, broken } = await rollout(scene, frame, vocab, async (x) => (await s.run(feeds(ort, x))).logits.data as Float32Array, 11, () => id === latest);
     if (id === latest) postMessage({ type: 'done', id, kind, paths, broken, ms: performance.now() - t0 });
-  } catch (e) { postMessage({ type: 'error', id, message: e instanceof Error ? e.message : String(e) }); }
+  } catch (e) { postMessage({ type: 'error', id, message: 'The model could not be loaded.' }); console.warn(e); }
 }
 // jobs run one at a time, and a newer one ends the older one at its next half second
 self.onmessage = (e: MessageEvent<Job>) => { latest = e.data.id; chain = chain.then(() => work(e.data)); };

@@ -10,13 +10,13 @@
 <body>
 <header class="band hero">
   <nav><strong>Same Road</strong><span><a href="#results">Results</a><a href="#repair">The repair</a><a href="https://github.com/RobOHt/same-road">Code</a></span></nav>
-  <h1>Move the map's origin and the cars change their minds</h1>
-  <p class="lead">DriveGATr, a traffic model by Waabi, is built so that its predictions cannot depend on where the origin of the map is. I wrote a small version, trained it on real scenes and ran its attention in bf16. Then the origin does matter. Try it on a recorded scene.</p>
+  <h1>Round the numbers and the cars change their minds</h1>
+  <p class="lead">DriveGATr, a traffic model by Waabi, is built so that its predictions cannot depend on where the origin of the map is. I wrote a small version, trained it on real scenes and ran its attention in bf16. That alone changes {{pct a.open["0|bf16|plain"].moving.flip}} of the next steps of moving road users. Move the origin by 200 m and it is {{pct a.open["200|bf16|plain"].moving.flip}}.</p>
   <section id="stage" aria-label="Interactive scene">
     <div id="view"><canvas id="map" role="img" aria-label="A road scene from above with predicted paths of the road users"></canvas></div>
-    <div class="key"><span><i style="--k:#fff"></i>32-bit, origin at the recording car</span><span><i style="--k:#ff5a36"></i>your setting, where it ends up over 1 m away</span><span><i class="dash"></i>where 32-bit would have gone</span><span><i style="--k:#ffd400"></i>recording car at the start</span></div>
+    <div class="key"><span><i style="--k:#fff"></i>32-bit, origin at the recording car</span><span><i style="--k:#ff5a36"></i>your setting, where it gets over 1 m away</span><span><i class="dash"></i>where 32-bit would have gone</span><span><i style="--k:#ffd400"></i>recording car at the start</span></div>
     <div class="panel">
-      <div><b>Paths that changed by over 1 m</b><div class="score"><span><b id="count">&nbsp;</b></span><span>up to <b id="worst">&nbsp;</b></span><button id="play">Pause</button></div></div>
+      <div><b>Paths over 1 m off at some point</b><div class="score"><span><b id="count">&nbsp;</b></span><span>up to <b id="worst">&nbsp;</b></span><button id="play">Pause</button></div></div>
       <div><label for="shift">Origin moved by <output id="far" for="shift">200 m</output></label><input type="range" id="shift" min="0" max="7" step="1" value="4"></div>
       <div id="kinds"><b>Numbers inside attention</b><div class="row three"><button data-kind="fp32" aria-pressed="false">32-bit</button><button data-kind="bf16" aria-pressed="true">bf16</button><button data-kind="bf16_mixed" aria-pressed="false">bf16, repaired</button></div></div>
       <div><b>Scene</b><div class="row" id="scenes"></div></div>
@@ -29,8 +29,8 @@
 <section class="band text">
   <h2>Two large numbers that should cancel</h2>
   <div><p>The model has to know how far apart two things are. It gets there with an ordinary dot product, which is what makes it fast. The squared distance is written as three terms, and each of them grows with the distance from the origin.</p>
-  <p>bf16 keeps 8 significant bits. Take a car 150 m from the origin and the place it was a moment before, half a metre further out. The squared distance is 0.25. Even the same point comes out 56 away from itself.</p></div>
-  <div class="sum"><div>in 32-bit&ensp;22,650.25 + 22,500 − 45,150 = 0.25</div><div>in bf16&ensp;22,656 + 22,528 − 45,000 = <em>184</em></div></div>
+  <p>bf16 keeps 8 significant bits. Take a car 150 m from the origin and the place it was a moment before, half a metre further out. The squared distance is 0.25. The factors of the last term are rounded too, 150.5 to 150. Even the same point comes out 56 m² from itself.</p></div>
+  <div class="sum"><div>in 32-bit&ensp;22,650.25 + 22,500 − 2 × 150.5 × 150 = 0.25</div><div>in bf16&ensp;22,656 + 22,528 − 2 × 150 × 150 = <em>184</em></div></div>
 </section>
 
 <section class="band grey" id="results">
@@ -38,13 +38,13 @@
   <p class="wide">Share of next-step predictions that change for road users faster than 1 m/s, against the same weights in 32-bit with the origin at the recording car. {{n0 a.open["0|fp32|plain"].moving.n}} predictions from {{n0 a.scenes}} test scenes the model never saw. The moved maps are also turned by a random angle.</p>
   <p class="legend"><span>bf16</span><span class="ok">bf16, repaired</span></p>
   <div class="chart"><!--bars--></div>
-  <p class="wide" style="margin-top:26px">Over 5.5 seconds the paths drift apart. With the origin moved by 100 m and the map turned by 90 degrees, {{pct a.closed["bf16|plain"].moving.over_1m}} of the moving road users take a path more than 1 m from the other one. With the repair, {{n0 a.closed["bf16|mixed"].moving.over_1m * a.closed["bf16|mixed"].moving.agents}} of {{n0 a.closed["bf16|mixed"].moving.agents}} do.</p>
+  <p class="wide" style="margin-top:26px">Over 5.5 seconds the paths drift apart. I predicted {{n0 a.closed["bf16|plain"].moving.agents}} moving road users twice, once with the origin at the car and once moved by 100 m and turned by 90 degrees. In bf16, {{pct a.closed["bf16|plain"].moving.over_1m}} of them are more than 1 m apart at some point. With the repair, {{n0 a.closed["bf16|mixed"].moving.over_1m * a.closed["bf16|mixed"].moving.agents}} are.</p>
 </section>
 
 <section class="band text">
   <h2>The smallest attention does the most damage</h2>
-  <div><p>The model looks at three things, one attention for each. The worst one to round is a car looking at its own past. Its steps are close together and can be far from the origin, so the difference it needs is the smallest.</p>
-  <p>Waabi's paper puts the origin at the ego vehicle, for numerical stability, and does not say which number type it used. That protects what is near the ego vehicle. With all three in bf16, {{pct a.open["0|bf16|plain"].moving_bands[0].flip}} of the predictions change within 25 m and {{pct a.open["0|bf16|plain"].moving_bands[3].flip}} at 75 to 100 m.</p></div>
+  <div><p>The model looks at three things, one attention for each. The worst one to round is a car looking at its own past. I think that is because its steps are close together and can be far from the origin, so it needs the smallest differences.</p>
+  <p>Waabi's paper puts the origin at the ego vehicle, for numerical stability, and does not say which number type it used. That helps near the ego vehicle. With all three in bf16, {{pct a.open["0|bf16|plain"].moving_bands[0].flip}} of the predictions change within 25 m and {{pct a.open["0|bf16|plain"].moving_bands[3].flip}} at 75 to 100 m.</p></div>
   <div class="scroll"><table><thead><tr><th>Only this one in bf16</th><th>Tokens</th><th>Origin at the car</th><th>Moved 200 m</th></tr></thead><tbody>
   <tr><td>Map</td><td>up to 256</td><td>{{pct k.kinds.map["0"]}}</td><td>{{pct k.kinds.map["200"]}}</td></tr>
   <tr><td>Other road users</td><td>up to 32</td><td>{{pct k.kinds.agents["0"]}}</td><td>{{pct k.kinds.agents["200"]}}</td></tr>
@@ -54,8 +54,8 @@
 
 <section class="band grey text" id="repair">
   <h2>The repair is one number type and one subtraction</h2>
-  <div><p>The two small attentions stay in 32-bit. They have 22 and 32 tokens, so there is little to gain from rounding them. With the origin at the ego vehicle, that alone brings the changes from {{pct a.open["0|bf16|plain"].moving.flip}} to {{pct a.open["0|bf16|map"].moving.flip}}.</p>
-  <p>The map attention runs in bf16 and picks its own origin first, which costs a subtraction in 32-bit. In exact arithmetic every origin gives the same answer, so the weights stay as they are.</p></div>
+  <div><p>The two small attentions stay in 32-bit. They have 22 and 32 tokens here, against up to 256 for the map. With more agents or longer histories that gets more expensive. With the origin at the ego vehicle, that alone brings the changes from {{pct a.open["0|bf16|plain"].moving.flip}} to {{pct a.open["0|bf16|map"].moving.flip}}.</p>
+  <p>The map attention runs in bf16 and picks its own origin first, which costs a subtraction in 32-bit. In exact arithmetic every origin gives the same answer, so the weights stay as they are. What is left grows with distance, from {{pct a.open["200|bf16|mixed"].moving_bands[0].flip}} within 25 m of the car to {{pct a.open["200|bf16|mixed"].moving_bands[5].flip}} beyond 150 m.</p></div>
   <div><pre><code>c = first_positions.mean(1)               # all fp32
 q, k, v = (translate(m, -c) for m in (q, k, v))
 phi, psi = distance_features(q, k)
@@ -68,9 +68,9 @@ out = translate(out, c)                   # fp32 again</code></pre></div>
 
 <section class="band text">
   <h2>What this does not show</h2>
-  <ul><li>Nothing here says Waabi's own model has this problem. Their code is not public, and in 32-bit, near the origin, my version does what the paper promises.</li>
-  <li>My model is small, with 1.4 million parameters, three blocks and 23,000 scenes. The paper's have six blocks, 3 or 30 million parameters and far more data. The README lists every difference.</li>
-  <li>The repair needs positions in 32-bit up to the attention. With PyTorch's autocast over the whole model they are rounded earlier, and recentring only goes from {{pct k.autocast.plain["200"]}} to {{pct k.autocast.recentred["200"]}} at 200 m.</li></ul>
+  <ul><li>Nothing here says Waabi's own model has this problem. Their code is not public, and in 32-bit, near the origin, my version does not care where the origin is either.</li>
+  <li>My model is small, with 1.4 million parameters, three blocks and 23,000 scenes. The paper's have six blocks, 3 or 30 million parameters and far more data. I did not compute its realism score. The README lists the differences.</li>
+  <li>The repair needs autocast switched off in these layers. With PyTorch's autocast over the whole model, positions are rounded earlier and every attention runs in bf16 again. Then it only goes from {{pct k.autocast.plain["200"]}} to {{pct k.autocast.mixed["200"]}} at 200 m.</li></ul>
   <ul><li>32-bit has its limit too. In raw city coordinates, kilometres from the origin, it changes {{pct a.open["city|fp32|plain"].moving.flip}} of the predictions, and {{pct a.open["city|fp32|recentred"].moving.flip}} once recentred.</li>
   <li>I had no Nvidia card, so there are no timings.</li>
   <li>This page imitates bf16 by rounding, because browsers lack it. It changes about as many predictions as the real one, and often different ones. The numbers in the text come from PyTorch's real bf16.</li></ul>

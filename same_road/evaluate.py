@@ -66,10 +66,11 @@ class Tally:
                         nll=float(nll[m].mean()) if not bad[m].any() else None, bad=float(bad[m].mean()))
         # interval over scenes, because the states of one scene are not independent
         ids, inv = np.unique(scene, return_inverse=True)
-        a, n = np.bincount(inv, flip), np.bincount(inv)
         pick = np.random.default_rng(0).integers(len(ids), size=(1000, len(ids)))
-        ci = np.percentile(a[pick].sum(1) / n[pick].sum(1), [2.5, 97.5])
-        return dict(all=row(flip >= 0), moving=row(moving > 0), flip_ci=[float(v) for v in ci],
+        def interval(w):
+            a, n = np.bincount(inv, flip * w), np.bincount(inv, w)
+            return [float(v) for v in np.percentile(a[pick].sum(1) / np.maximum(n[pick].sum(1), 1), [2.5, 97.5])]
+        return dict(all=row(flip >= 0), moving=row(moving > 0), flip_ci=interval(np.ones_like(flip)), moving_ci=interval((moving > 0) * 1.0),
                     bands=[row((dist >= lo) & (dist < hi)) for lo, hi in zip(BANDS, BANDS[1:])],
                     moving_bands=[row((moving > 0) & (dist >= lo) & (dist < hi)) for lo, hi in zip(BANDS, BANDS[1:])])
 
