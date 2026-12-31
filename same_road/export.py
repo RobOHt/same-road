@@ -14,7 +14,7 @@ from .evaluate import MODES, load
 from .model import Config, DriveModel, Numerics
 
 NAMES = ["pose", "feats", "cls", "prev", "valid", "mpose", "mfeats", "mvalid"]
-VARIANTS = {"fp32": ("", "plain"), "bf16": ("bf16", "plain"), "bf16_recentred": ("bf16", "recentred"), "bf16_split": ("bf16", "split")}
+VARIANTS = {"fp32": ("", "plain"), "bf16": ("bf16", "plain"), "bf16_mixed": ("bf16", "mixed")}
 
 
 class Wrap(torch.nn.Module):

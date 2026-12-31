@@ -5,7 +5,7 @@ import { feeds } from './model';
 
 ort.env.wasm.numThreads = 1;
 ort.env.wasm.wasmPaths = { wasm: new URL(wasmUrl, self.location.href).href };
-export type Kind = 'fp32' | 'bf16' | 'bf16_recentred' | 'bf16_split';
+export type Kind = 'fp32' | 'bf16' | 'bf16_mixed';
 interface Job { id: number; scene: Scene; frame: Pose; kind: Kind; vocab: Vocab; base: string }
 const sessions = new Map<Kind, Promise<ort.InferenceSession>>();
 let latest = 0, chain: Promise<void> = Promise.resolve();

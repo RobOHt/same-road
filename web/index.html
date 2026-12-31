@@ -14,11 +14,11 @@
   <p class="lead">DriveGATr, a traffic model by Waabi, is built so that its predictions cannot depend on where the origin of the map is. I wrote a small version, trained it on real scenes and ran its attention in bf16. Then the origin does matter. Try it on a recorded scene.</p>
   <section id="stage" aria-label="Interactive scene">
     <div id="view"><canvas id="map" role="img" aria-label="A road scene from above with predicted paths of the road users"></canvas></div>
-    <div class="key"><span><i style="--k:#fff"></i>32-bit, origin at the recording car</span><span><i style="--k:#ff5a36"></i>your setting, where it ends up over 1 m away</span><span><i style="--k:#ffd400"></i>recording car at the start</span></div>
+    <div class="key"><span><i style="--k:#fff"></i>32-bit, origin at the recording car</span><span><i style="--k:#ff5a36"></i>your setting, where it ends up over 1 m away</span><span><i class="dash"></i>where 32-bit would have gone</span><span><i style="--k:#ffd400"></i>recording car at the start</span></div>
     <div class="panel">
       <div><b>Paths that changed by over 1 m</b><div class="score"><span><b id="count">&nbsp;</b></span><span>up to <b id="worst">&nbsp;</b></span><button id="play">Pause</button></div></div>
       <div><label for="shift">Origin moved by <output id="far" for="shift">200 m</output></label><input type="range" id="shift" min="0" max="7" step="1" value="4"></div>
-      <div id="kinds"><b>Numbers inside attention</b><div class="row"><button data-kind="fp32" aria-pressed="false">32-bit</button><button data-kind="bf16" aria-pressed="true">bf16</button><button data-kind="bf16_recentred" aria-pressed="false">bf16, recentred</button><button data-kind="bf16_split" aria-pressed="false">recentred and split</button></div></div>
+      <div id="kinds"><b>Numbers inside attention</b><div class="row three"><button data-kind="fp32" aria-pressed="false">32-bit</button><button data-kind="bf16" aria-pressed="true">bf16</button><button data-kind="bf16_mixed" aria-pressed="false">bf16, repaired</button></div></div>
       <div><b>Scene</b><div class="row" id="scenes"></div></div>
       <p id="status" role="status">Loading</p>
     </div>
@@ -28,51 +28,52 @@
 <main>
 <section class="band text">
   <h2>Two large numbers that should cancel</h2>
-  <div><p>The model has to know how far apart two road users are. It gets there with an ordinary dot product, which is what makes it fast. The squared distance is written as three terms, and each of them grows with the distance from the origin.</p>
-  <p>bf16 keeps about three digits. Take a car 150 m from the origin and a point half a metre further on. The squared distance is 0.25.</p></div>
+  <div><p>The model has to know how far apart two things are. It gets there with an ordinary dot product, which is what makes it fast. The squared distance is written as three terms, and each of them grows with the distance from the origin.</p>
+  <p>bf16 keeps 8 significant bits. Take a car 150 m from the origin and the place it was a moment before, half a metre back. The squared distance is 0.25. Even the same point comes out 56 away from itself.</p></div>
   <div class="sum"><div>in 32-bit&ensp;22,650.25 + 22,500 − 45,150 = 0.25</div><div>in bf16&ensp;22,656 + 22,528 − 45,000 = <em>184</em></div></div>
 </section>
 
 <section class="band grey" id="results">
   <h2>What it does to a trained model</h2>
-  <p style="max-width:760px;margin-inline:max(0px,(100% - 1180px)/2) auto">Share of next-step predictions that change for road users faster than 1 m/s, against the same weights in 32-bit with the origin at the recording car. The model was trained in 32-bit. {{n0 a.open["0|fp32|plain"].moving.n}} predictions from {{n0 a.scenes}} test scenes it never saw.</p>
-  <p class="legend"><span>bf16</span><span class="ok">bf16, recentred</span><span class="best">bf16, recentred and split</span></p>
-  <div class="chart" data-shifts>
-    <!--bars-->
-  </div>
+  <p class="wide">Share of next-step predictions that change for road users faster than 1 m/s, against the same weights in 32-bit with the origin at the recording car. {{n0 a.open["0|fp32|plain"].moving.n}} predictions from {{n0 a.scenes}} test scenes the model never saw. The moved maps are also turned by a random angle.</p>
+  <p class="legend"><span>bf16</span><span class="ok">bf16, repaired</span></p>
+  <div class="chart"><!--bars--></div>
+  <p class="wide" style="margin-top:26px">Over 5.5 seconds the paths drift apart. With the origin moved by 100 m and the map turned by 90 degrees, {{pct a.closed["bf16|plain"].moving.over_1m}} of the moving road users take a path more than 1 m from the other one. Repaired it is {{pct a.closed["bf16|mixed"].moving.over_1m}}.</p>
 </section>
 
 <section class="band text">
-  <h2>The recording car's own frame helps, up to a point</h2>
-  <div><p>Waabi's paper uses the first pose of the ego vehicle as the origin, for numerical stability, and does not say which number type it used. That choice protects whatever is near the ego vehicle. In that frame bf16 still changes {{pct a.open["0|bf16|plain"].moving_bands[3].flip}} of the predictions for moving road users 75 to 100 m away, against {{pct a.open["0|bf16|plain"].moving_bands[0].flip}} within 25 m.</p></div>
-  <div><p>fp16 keeps more digits but ends at 65,504, and a squared distance passes that at 256 m. With the origin moved by 200 m, {{pct a.open["200|fp16|plain"].all.bad}} of the predictions were not a number. In the ego vehicle's frame it was {{pct a.open["0|fp16|plain"].all.bad}}.</p></div>
+  <h2>The smallest attention does the most damage</h2>
+  <div><p>The model looks at three things, one attention for each. The worst one to round is a car looking at its own past. Its steps are close together and can be far from the origin, so the difference it needs is the smallest.</p>
+  <p>Waabi's paper puts the origin at the ego vehicle, for numerical stability, and does not say which number type it used. That protects what is near the ego vehicle. With all three in bf16, {{pct a.open["0|bf16|plain"].moving_bands[0].flip}} of the predictions change within 25 m and {{pct a.open["0|bf16|plain"].moving_bands[3].flip}} at 75 to 100 m.</p></div>
+  <div class="scroll"><table><thead><tr><th>Only this one in bf16</th><th>Tokens</th><th>Origin at the car</th><th>Moved 200 m</th></tr></thead><tbody>
+  <tr><td>Map</td><td>up to 256</td><td>{{pct k.kinds.map["0"]}}</td><td>{{pct k.kinds.map["200"]}}</td></tr>
+  <tr><td>Other road users</td><td>up to 32</td><td>{{pct k.kinds.agents["0"]}}</td><td>{{pct k.kinds.agents["200"]}}</td></tr>
+  <tr><td>Own past</td><td>up to 22</td><td>{{pct k.kinds.past["0"]}}</td><td>{{pct k.kinds.past["200"]}}</td></tr>
+  </tbody></table></div>
 </section>
 
 <section class="band grey text" id="repair">
-  <h2>The first repair is a subtraction</h2>
-  <div><p>In exact arithmetic the origin makes no difference, so each attention call may pick its own. I move queries, keys and values to the average position of that call's queries, in 32-bit, and move the result back. A car looking at its own past is then a few metres from the origin wherever it drives.</p>
-  <p>For fp16, r² × 1 also becomes r²/64 × 64. That is the same number, and it fits up to 2 km.</p></div>
-  <div><pre><code>c = positions.mean(1)            # fp32
+  <h2>The repair is one number type and one subtraction</h2>
+  <div><p>The two small attentions stay in 32-bit. They have 22 and 32 tokens, so there is little to gain from rounding them. With the origin at the ego vehicle, that alone brings the changes from {{pct a.open["0|bf16|plain"].moving.flip}} to {{pct a.open["0|bf16|map"].moving.flip}}.</p>
+  <p>The map attention runs in bf16 and picks its own origin first, which costs a subtraction in 32-bit. In exact arithmetic every origin gives the same answer, so the weights stay as they are.</p></div>
+  <div><pre><code>c = first_positions.mean(1)               # all fp32
 q, k, v = (translate(m, -c) for m in (q, k, v))
-out = attention(q.bfloat16(), k.bfloat16(), v.bfloat16())
-out = translate(out, c)</code></pre></div>
-  <div><h3>The second one costs width</h3><p>Wide scenes still lose digits after that. So the distance terms and the values can go through the same kernel twice, once rounded and once as what the rounding lost. Queries, keys and values become twice as wide.</p></div>
-  <div><h3>No retraining</h3><p>Neither repair touches the weights, so both work on a model that is already trained. In fp16, recentring alone is enough here, with {{pct a.open["200|fp16|recentred"].moving.flip}} of the predictions changed at 200 m.</p></div>
+phi, psi = distance_features(q, k)
+out = attention(*bf16(q, k, v, phi, psi))
+out = translate(out, c)                   # fp32 again</code></pre></div>
   <div class="whole"><h3>Training in bf16 helps, and does not cure it</h3>
-  <p style="max-width:820px">A model trained in bf16 learns to live with some of the rounding. It still changes {{pct b.open["200|bf16|plain"].moving.flip}} of its predictions when the origin moves by 200 m, and it ended a little worse than the other two. That is one seed each, so the order could be chance. The table shows the test loss, where lower is better.</p>
-  <div class="scroll"><table><thead><tr><th>Attention in training</th><th>Run as trained, not moved</th><th>bf16, moved 200 m</th><th>recentred</th><th>and split</th></tr></thead><tbody>
-  <!--rows-->
-  </tbody></table></div></div>
+  <p style="max-width:820px">A model trained in bf16 learns to live with some of the rounding. It still changes {{pct b.open["200|bf16|plain"].moving.flip}} of its predictions when the origin moves by 200 m. The table shows the test loss, where lower is better. It is one seed each, so small differences could be chance.</p>
+  <div class="scroll"><table><thead><tr><th>Attention in training</th><th>Run as trained, not moved</th><th>bf16, moved 200 m</th><th>Repaired, moved 200 m</th></tr></thead><tbody><!--rows--></tbody></table></div></div>
 </section>
 
 <section class="band text">
   <h2>What this does not show</h2>
   <ul><li>Nothing here says Waabi's own model has this problem. Their code is not public, and in 32-bit, near the origin, my version does what the paper promises.</li>
-  <li>My model has 1.4 million parameters and three blocks, trained for about 45 minutes each on an Apple M6. Theirs has 3 or 30 million and saw far more data.</li></ul>
+  <li>My model is small, with 1.4 million parameters, three blocks and 23,000 scenes. The paper's have six blocks, 3 or 30 million parameters and far more data. The README lists every difference.</li>
+  <li>The repair needs positions in 32-bit up to the attention. With PyTorch's autocast over the whole model they are rounded earlier, and recentring only goes from {{pct k.autocast.plain["200"]}} to {{pct k.autocast.recentred["200"]}} at 200 m.</li></ul>
   <ul><li>32-bit has its limit too. In raw city coordinates, kilometres from the origin, it changes {{pct a.open["city|fp32|plain"].moving.flip}} of the predictions, and {{pct a.open["city|fp32|recentred"].moving.flip}} once recentred.</li>
-  <li>Attention alone runs in half precision here. A whole model under autocast loses more.</li>
-  <li>32-bit attention is also a repair. PyTorch's Flash kernel only accepts fp16 and bf16, so it costs that kernel. I had no Nvidia card to measure how much.</li>
-  <li>The page imitates bf16 by rounding, because browsers lack it. The numbers above come from PyTorch's real bf16 and fp16.</li></ul>
+  <li>I had no Nvidia card, so there are no timings.</li>
+  <li>This page imitates bf16 by rounding, because browsers lack it. It changes about as many predictions as the real one, and often different ones. The numbers in the text come from PyTorch's real bf16.</li></ul>
 </section>
 </main>
 <footer class="band"><p>Built by <a href="https://github.com/RobOHt">Robin Zhong</a>, not affiliated with Waabi. The method is from <a href="https://arxiv.org/abs/2604.01466">Efficient Equivariant Transformer for Self-Driving Agent Modeling</a> (Xu, Chen, Wong, Zhang, Fallah, Urtasun, CVPR 2026) and builds on <a href="https://github.com/Qualcomm-AI-research/geometric-algebra-transformer">GATr</a> by Qualcomm. Scenes © 2021 Argo AI, LLC, from <a href="https://www.argoverse.org/av2.html">Argoverse 2</a>, resampled and cropped, under <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>.</p></footer>

@@ -1,49 +1,80 @@
 # Same Road
 
-**A traffic model whose predictions should not depend on the map's origin, and what half precision does to that.**
+**A traffic model whose predictions should not depend on the map's origin, what half precision does to that, and a cheap repair.**
 
 Try it in the browser: https://roboht.github.io/same-road/
 
 ![A crossing from above. Dashed grey paths are the 32-bit predictions, orange ones the same model in bf16 with the origin moved by 200 m](docs/uat/webkit-desktop-top.png)
 
-[DriveGATr](https://arxiv.org/abs/2604.01466) (Xu et al., Waabi, CVPR 2026) predicts what road users do next. It is built so that moving or turning the whole map cannot change the answer, and it gets there with ordinary dot product attention. PyTorch's Flash attention kernel only takes fp16 and bf16. This repository has a small independent version, trained on Argoverse 2, and measures what happens when those two meet.
+[DriveGATr](https://arxiv.org/abs/2604.01466) (Xu et al., Waabi, CVPR 2026) predicts what road users do next. It is built so that moving or turning the whole map cannot change the answer, and it gets there with ordinary dot product attention. Attention often runs in fp16 or bf16 to be fast. This repository has a small independent version, trained on Argoverse 2, and measures what happens when those two meet.
 
 ## What it found
 
-69,759 next-step predictions for road users faster than 1 m/s, in 512 test scenes. The table shows how many change against the same weights in fp32 with the origin at the recording car.
+69,759 next-step predictions for road users faster than 1 m/s, in 512 test scenes. The table shows how many change against the same weights in fp32 with the origin at the ego vehicle's first pose. The moved frames are also turned by a random angle.
 
-| Origin moved by | bf16 | bf16, recentred | bf16, recentred and split | fp16 | fp16, recentred |
-| --- | --- | --- | --- | --- | --- |
-| 0 m | 27.2% | 8.8% | 1.0% | 37.6% | 1.3% |
-| 50 m | 39.8% | 8.6% | 1.1% | 55.1% | 1.2% |
-| 100 m | 53.5% | 8.6% | 1.1% | 90.1% | 1.2% |
-| 200 m | 67.1% | 8.6% | 1.1% | 100.0% | 1.2% |
-| 400 m | 77.4% | 8.6% | 1.1% | 100.0% | 1.2% |
-| 1,000 m | 82.8% | 8.4% | 1.1% | 100.0% | 1.3% |
-| raw city map, km away | 81.2% | 8.6% | 1.1% | 100.0% | 1.2% |
+| Origin moved by | bf16 | bf16, repaired | fp16 | fp16, repaired |
+| --- | --- | --- | --- | --- |
+| 0 m | 27.2% | 1.1% | 37.6% | 0.2% |
+| 50 m | 39.8% | 1.0% | 55.1% | 0.1% |
+| 100 m | 53.5% | 1.1% | 90.1% | 0.1% |
+| 200 m | 67.1% | 1.1% | 100.0% | 0.1% |
+| 400 m | 77.4% | 1.0% | 100.0% | 0.1% |
+| 1,000 m | 82.8% | 1.0% | 100.0% | 0.2% |
+| raw city map, km away | 81.2% | 1.1% | 100.0% | 0.2% |
 
-- **The cause is the distance term.** The squared distance is r₁² + r₂² − 2 p₁·p₂. For two points half a metre apart, 150 m from the origin, bf16 gives 184 and not 0.25. Rounding only these terms changes 63.8% of the predictions at 200 m, only the values 29.2%, and only the other query and key terms 0.1%.
-- **The ego vehicle's frame helps near the ego vehicle.** That is the origin the paper uses, for numerical stability. In it, bf16 changes 8.1% of the predictions within 25 m and 46.1% at 75 to 100 m.
-- **Training in bf16 helps and does not cure it.** The table is for a model trained in fp32. One trained in bf16 from the same seed changes 3.7% in the ego vehicle's frame and 22.3% at 200 m. It also ended with a higher test loss, 0.781 against 0.756. One trained in bf16 with recentring got 0.761. That is one seed each, so the order could be chance.
+In fp16 most of these are not a number at all.
+
+- **The main cause is the distance term.** The squared distance is r₁² + r₂² − 2 p₁·p₂. Take a point 150 m from the origin and one half a metre further out. In bf16 the sum gives 184 and not 0.25, and even the same point comes out 56 from itself. In 64 scenes at 200 m, rounding only these terms changes 63.8% of the predictions, only the values 29.2%, and only the other query and key terms 0.1%.
+- **The smallest attention does the most damage.** The model attends to the map, to other agents, and to each agent's own past. With only one of them in bf16, in the same scenes:
+
+  | In bf16 | Tokens | Ego frame | Moved 200 m |
+  | --- | --- | --- | --- |
+  | map | up to 256 | 1.1% | 7.7% |
+  | other agents | up to 32 | 3.6% | 32.7% |
+  | own past | up to 22 | 26.6% | 62.8% |
+
+- **The ego vehicle's frame helps near the ego vehicle.** The paper uses it for numerical stability. In it, bf16 everywhere changes 8.1% of the predictions within 25 m and 46.1% at 75 to 100 m.
+- **Paths drift apart.** Over 5.5 s of closed loop, with the origin moved by 100 m and the map turned by 90 degrees, 94.4% of 888 moving road users end up on a path more than 1 m from the other one. Repaired it is 0%, in fp32 0%.
+- **It costs accuracy.** At 200 m the test loss over all road users goes from 0.756 to 1.821, and to 0.757 repaired.
+- **Training in bf16 helps and does not cure it.** All of the above is for a model trained in fp32. One trained in bf16 from the same seed changes 3.7% in the ego frame and 22.3% at 200 m. It ended with a test loss of 0.781, against 0.756 for fp32 and 0.753 for the repaired recipe. That is one seed each, so the order could be chance.
 - **Kilometres away, fp32 is not enough either.** In raw city coordinates it changes 10.3%, and 0.1% with recentring.
-- **It costs accuracy.** With the origin moved by 200 m the test loss goes from 0.756 to 1.821 in bf16. Recentred it is 0.784, and split as well 0.757.
 
-## The two repairs
+Intervals over scenes, 95%, all road users at 200 m: bf16 38.9% to 41.0%, repaired 0.4% to 0.5%.
 
-Both are in `Attention.forward` in [`same_road/model.py`](same_road/model.py), and neither touches the weights.
+## The repair
 
-1. **Recentre.** In exact arithmetic every origin gives the same answer, so each attention call uses the average position of its own queries, subtracted in fp32 and added back afterwards. r² × 1 is also written as r²/64 × 64, because fp16 ends at 65,504, which r² reaches at 256 m.
-2. **Split.** Distance terms and values go through the same kernel as a rounded half and the remainder. Queries, keys and values become twice as wide.
+It is in `Attention.forward` and `centres` in [`same_road/model.py`](same_road/model.py). It leaves the weights alone and works on a model that is already trained.
+
+1. **Keep the two small attentions in fp32.** They have 22 and 32 tokens. Only the map attention runs in half precision.
+2. **Recentre.** In exact arithmetic every origin gives the same answer, so each attention call may pick its own. The map attention uses the average position of the agents present at the first step, subtracted in fp32 before the distance features are computed and added back afterwards. For fp16, r² × 1 is also written as r²/64 × 64, because the format ends at 65,504.
+
+In the ego frame the first step does nearly all of it, with 1.2% changed against 1.1% with both. At 200 m it is 7.6% against 1.1%.
+
+If everything has to be in bf16, recentring alone leaves 14.9%. Sending distance terms and values through the kernel as a rounded half and the remainder brings that to 1.9%, with queries, keys and values twice as wide.
+
+**It needs positions in fp32 up to the attention.** Under `torch.autocast` over the whole model the linear layers round them first. Plain bf16 then changes 65.6% at 200 m, and recentring only brings that to 51.1%.
 
 ## What it does not show
 
 - **Nothing about Waabi's own model.** Their code is not public and the paper does not say which number type was used. In fp32 and near the origin this version does what the paper promises.
-- The model has 1.4 million parameters and three blocks. It was trained on 23,000 scenes for about 45 minutes. The paper's have 3 and 30 million. As a driver it is weak. Its greedy 5.5 s paths miss by 1.78 m on average, and assuming constant speed misses by 2.01 m.
-- One seed per model. Only the attention kernel ran in half precision, on an Apple GPU. I had no Nvidia card, so there are no Flash kernel timings.
-- fp32 attention is a repair too, at the price of the Flash kernel.
-- The web page rounds by hand, because browsers have no bf16. On trained weights it changes about as many predictions as PyTorch's bf16 does (`python -m same_road.export` prints both).
+- The model has 1.4 million parameters and was trained on 23,000 scenes for about 45 minutes. As a driver it is weak. Its greedy 5.5 s paths miss by 1.78 m on average, and assuming constant speed misses by 2.01 m.
+- Everything ran on an Apple GPU, so there are no timings for Nvidia kernels. PyTorch's Flash kernel takes only fp16 and bf16 and no explicit mask, and this code always passes one. The memory efficient kernel takes masks and fp32.
+- The web page rounds by hand, because browsers have no bf16. It changes about as many predictions as PyTorch's bf16 and often different ones (`python -m same_road.export` prints both).
 
-What differs from the paper: 2 Hz steps on Argoverse 2 and not 10 Hz on Waymo, 512 actions per class and not 2,048, eight attention heads, and an `asinh` before the invariant adapter.
+What differs from the paper:
+
+| | Paper | Here |
+| --- | --- | --- |
+| Data | Waymo Open Motion, 10 Hz | Argoverse 2, 2 Hz |
+| Blocks, steps | 6, 250,000 | 3, 8,000 |
+| Actions per class | 2,048 | 512 |
+| Map | all of it | the 256 pieces nearest to the ego vehicle's path |
+| Agents | all | the 32 nearest |
+| Agent features | speed and box size | also forward and sideways speed, and one fixed box size per class |
+| Map features | length, width, curvature, speed limit, boundary types | length, curvature, lane type, intersection, crossing, fork |
+| Invariant adapter | as in equation 19 | normalisation and `asinh` first |
+
+The ego frame here is the ego vehicle's pose 5 s before the first prediction in closed loop.
 
 ## Run it
 
@@ -62,20 +93,20 @@ sh bench/train_all.sh        # 2.2 hours on an Apple M6
 sh bench/evaluate_all.sh
 ```
 
-The three trained models are in `trained/`, so scoring needs only the test scenes, for example `python -m same_road.evaluate trained/fp32 --n 32`.
+The three trained models are in `trained/`, so scoring needs only `data/test.npz`, for example `python -m same_road.evaluate trained/fp32 --n 32`. Add `--device cuda` or `--device cpu` away from a Mac.
 
-The page: `cd web && npm ci && npm test && npm run build`. The trained model, its actions and the four scenes are in `web/public`.
+The page: `cd web && npm ci && npm test && npm run build`. The browser models, the actions and the four scenes are in `web/public`.
 
 ## How it was tested
 
-- The [protocol](bench/PROTOCOL.md) was committed before training, and changed twice after looking at development scenes and before any test scene was scored.
-- The algebra table is computed and compared with the one printed in the paper. Every layer and the whole model are checked for equivariance in fp64, and a plain linear layer fails the same check.
+- The [protocol](bench/PROTOCOL.md) says what was planned, what changed and when. The test scenes were scored twice, because an independent review found a mistake in my first repair.
+- The algebra table is computed and compared with the one printed in the paper. Every layer and the whole model are checked for equivariance in fp64, and a plain linear layer fails the same check. A model may not see the future, not even through its rounding errors.
 - The page's scenes are the first four after the scored ones with at least eight moving road users.
 - `web/uat/flows.mjs` drives every control in Safari's engine and Chromium, on a desktop and a phone size. Screenshots are in `docs/uat`.
-- Every number above is filled in from `results/` by `bench/readme.py`, and a test compares them.
+- Every measured number above is filled in from `results/` by `bench/readme.py`, and a test compares them.
 
 ## Credits
 
-The method is by Scott Xu, Dian Chen, Kelvin Wong, Chris Zhang, Kion Fallah and Raquel Urtasun. It builds on [GATr](https://github.com/Qualcomm-AI-research/geometric-algebra-transformer) by Qualcomm, whose code already keeps the distance features in fp32 until the attention call. [pga2d-attention](https://github.com/Mohith26/pga2d-attention) has the building blocks and their equivariance tests, without a trained model. Not affiliated with Waabi.
+The method is by Scott Xu, Dian Chen, Kelvin Wong, Chris Zhang, Kion Fallah and Raquel Urtasun. It builds on [GATr](https://github.com/Qualcomm-AI-research/geometric-algebra-transformer) by Qualcomm. [pga2d-attention](https://github.com/Mohith26/pga2d-attention) has the building blocks and their equivariance tests, without a trained model. Not affiliated with Waabi.
 
-Code under MIT. The scenes in `web/public` and `web/test` are © 2021 Argo AI, LLC, from Argoverse 2, resampled and cropped, under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/), and so are the model weights trained on them.
+Code under MIT. The scenes in `web/public` and `web/test` are © 2021 Argo AI, LLC, from Argoverse 2, resampled and cropped, under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/), and so are the model weights trained on them. The Overpass typeface is under the [SIL Open Font License](web/src/OFL.txt).

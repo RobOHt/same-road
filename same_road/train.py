@@ -27,7 +27,8 @@ def main():
     ap.add_argument("--batch", type=int, default=16); ap.add_argument("--lr", type=float, default=1e-3)
     ap.add_argument("--blocks", type=int, default=4); ap.add_argument("--device", default="mps")
     ap.add_argument("--scale", type=float, default=1.0); ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--attention", choices=["fp32", "bf16"], default="fp32"); ap.add_argument("--recentre", action="store_true")
+    ap.add_argument("--attention", choices=["fp32", "bf16", "mixed"], default="fp32",
+                    help="mixed: bf16 and recentred in the map attention, fp32 in the two small ones")
     a = ap.parse_args()
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(a.seed); rng = np.random.default_rng(a.seed)
@@ -38,7 +39,8 @@ def main():
     d["action"], dev = actions.encode(d, vocab), prepare(a.dev, vocab)
     c = Config(blocks=a.blocks, scale=a.scale)
     model = DriveModel(c).to(a.device)
-    num = Numerics({"fp32": torch.float32, "bf16": torch.bfloat16}[a.attention], a.recentre)
+    num = {"fp32": Numerics(), "bf16": Numerics(torch.bfloat16),
+           "mixed": Numerics(torch.bfloat16, recentre=True, where=("map",))}[a.attention]
     print(f"{len(d['cls'])} scenes, {sum(p.numel() for p in model.parameters()) / 1e6:.2f}M parameters", flush=True)
     decay = [p for p in model.parameters() if p.ndim > 1]; rest = [p for p in model.parameters() if p.ndim <= 1]
     opt = torch.optim.AdamW([{"params": decay, "weight_decay": 0.01}, {"params": rest, "weight_decay": 0}], lr=a.lr)
@@ -61,7 +63,7 @@ def main():
             r = dict(step=i + 1, train=torch.stack(seen).mean().item(), dev=float(dl), grad=float(g), s=round(time.time() - t0))
             seen = []
             print(json.dumps(r), flush=True); log.write(json.dumps(r) + "\n"); log.flush()
-            torch.save({"model": model.state_dict(), "config": c.__dict__, "attention": a.attention, "recentre": a.recentre, "step": i + 1}, out / "model.pt")
+            torch.save({"model": model.state_dict(), "config": c.__dict__, "attention": a.attention, "step": i + 1}, out / "model.pt")
 
 
 if __name__ == "__main__":

@@ -11,9 +11,9 @@ STOPS = {"0": "0 m", "50": "50 m", "100": "100 m", "200": "200 m", "400": "400 m
 
 def render():
     r = lambda n: json.loads((ROOT / "results" / f"{n}.json").read_text())
-    env = dict(a=r("fp32"), b=r("bf16"), c=r("bf16_recentred"), cause=r("cause"))
+    env = dict(a=r("fp32"), b=r("bf16"), c=r("mixed"), cause=r("cause"))
     cell = lambda s, k: SHOW["pct"](env["a"]["open"][f"{s}|{k}"]["moving"]["flip"])
-    rows = "\n".join(f"| {l} | " + " | ".join(cell(s, k) for k in ("bf16|plain", "bf16|recentred", "bf16|split", "fp16|plain", "fp16|recentred")) + " |"
+    rows = "\n".join(f"| {l} | " + " | ".join(cell(s, k) for k in ("bf16|plain", "bf16|mixed", "fp16|plain", "fp16|mixed")) + " |"
                      for s, l in STOPS.items())
     text = (ROOT / "docs/README.in.md").read_text().replace("{{rows}}", rows)
     return re.sub(r"\{\{(\w+) (.+?)\}\}", lambda m: SHOW[m[1]](eval(m[2], {}, env)), text)

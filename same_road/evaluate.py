@@ -14,8 +14,9 @@ from .batch import NONE, features, make, prepare, to_frame
 from .model import Config, DriveModel, Numerics
 
 TYPES = {"fp32": torch.float32, "bf16": torch.bfloat16, "fp16": torch.float16}
-MODES = {"plain": {}, "recentred": dict(recentre=True), "split": dict(recentre=True, split=True)}
-SETTINGS = [(t, m) for t in TYPES for m in MODES if (t, m) != ("fp32", "split")]
+MODES = {"plain": {}, "recentred": dict(recentre=True), "split": dict(recentre=True, split=True),
+         "map": dict(where=("map",)), "mixed": dict(where=("map",), recentre=True)}
+SETTINGS = [("fp32", "plain"), ("fp32", "recentred")] + [("bf16", m) for m in MODES] + [("fp16", m) for m in ("plain", "recentred", "mixed")]
 MOVING = 1.0  # m/s
 BANDS = [0, 25, 50, 75, 100, 150, 1e9]
 
@@ -159,7 +160,7 @@ def main():
     model, vocab, ck = load(a.run, a.device)
     d = prepare(a.data, vocab)
     shifts = [s if s == "city" else int(s) for s in a.shifts.split(",")]
-    r = dict(run=a.run, step=ck["step"], trained=[ck.get("attention"), ck.get("recentre")], scenes=a.n, torch=torch.__version__,
+    r = dict(run=a.run, step=ck["step"], trained=ck.get("attention"), scenes=a.n, torch=torch.__version__,
              device=a.device, open=open_loop(model, d, a.n, a.device, shifts) if a.n else {})
     if a.rollouts:
         r["closed"] = closed_loop(model, d, a.rollouts, vocab, a.device)

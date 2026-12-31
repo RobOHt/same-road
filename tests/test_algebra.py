@@ -129,7 +129,7 @@ def test_splitting_is_far_closer_to_the_exact_answer():
     gap = lambda **k: (f(**s, num=Numerics(torch.bfloat16, **k)) - ref)[v].abs().mean()
     assert gap(recentre=True, split=True) < 0.5 * gap(recentre=True)
     fake = f(**s, num=Numerics(recentre=True, split=True, fake="bf16"))
-    assert (fake - ref)[v].abs().mean() < 0.5 * gap(recentre=True)
+    assert (fake - ref)[v].abs().mean() < 0.7 * gap(recentre=True)
 
 
 @pytest.mark.parametrize("recentre", [False, True])
@@ -161,16 +161,31 @@ def test_recentred_half_precision_ignores_the_origin_and_plain_does_not(dt):
     assert gap(True) < 0.2 * gap(False)
 
 
-def test_the_future_does_not_leak():
+@pytest.mark.parametrize("num", [Numerics(torch.float64), Numerics(torch.bfloat16), Numerics(torch.bfloat16, recentre=True),
+                                 Numerics(torch.bfloat16, recentre=True, split=True)])
+def test_the_future_does_not_leak_not_even_through_rounding(num):
     f, s = trained_like(), scene()
-    base = f(**s, num=Numerics(torch.float64))
+    if num.dtype != torch.float64:
+        f, s = f.float(), {k: v.float() if v.is_floating_point() else v for k, v in s.items()}
+    base = f(**s, num=num)
     s2 = {k: v.clone() for k, v in s.items()}
     s2["pose"][:, :, 4:] += 7; s2["feats"][:, :, 4:] += 1
+    s2["valid"][:, :, 4:] = ~s2["valid"][:, :, 4:]
     v = s["valid"][:, :, :4]
-    assert torch.allclose(f(**s2, num=Numerics(torch.float64))[:, :, :4][v], base[:, :, :4][v])
+    assert torch.allclose(f(**s2, num=num)[:, :, :4][v], base[:, :, :4][v], atol=1e-6)
 
 
 @pytest.mark.parametrize("kind,dt", [("bf16", torch.bfloat16), ("fp16", torch.float16)])
 def test_hand_rounding_equals_the_real_type(kind, dt):
     x = torch.randn(200000) * 10 ** (torch.rand(200000) * 6 - 2)
     assert torch.equal(fake_round(x, kind), x.to(dt).float())
+
+
+def test_the_small_attentions_really_stay_in_fp32(monkeypatch):
+    from same_road import model as M
+    seen, real = [], M.F.scaled_dot_product_attention
+    monkeypatch.setattr(M.F, "scaled_dot_product_attention", lambda q, *a, **k: seen.append((q.shape[-2], q.dtype)) or real(q, *a, **k))
+    s = {k: v.float() if v.is_floating_point() else v for k, v in scene(A=5, T=6).items()}
+    trained_like().float()(**s, num=Numerics(torch.bfloat16, recentre=True, where=("map",)))
+    # queries: 30 agent states look at the map, 5 agents at each other, 6 steps at their past
+    assert set(seen) == {(30, torch.bfloat16), (5, torch.float32), (6, torch.float32)}

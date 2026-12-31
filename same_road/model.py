@@ -2,7 +2,7 @@
 
 Not the authors' code. What differs from the paper is listed in the README.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass, replace
 
 import torch
 import torch.nn.functional as F
@@ -15,8 +15,9 @@ from . import algebra as ga
 class Numerics:
     """How attention is computed. It never changes the weights or the exact-arithmetic result."""
     dtype: torch.dtype = torch.float32   # type of queries, keys and values inside the attention kernel
-    recentre: bool = False               # move each attention call to the centroid of its own queries, and balance r^2
+    recentre: bool = False               # move each attention call to a centre of its own, and balance r^2
     split: bool = False                  # carry distance terms and values as a coarse and a fine half (twice the width)
+    where: tuple = ("map", "agents", "past")  # which attentions use dtype; the others stay in fp32
     fake: str = ""                       # "bf16" or "fp16": round by hand instead (for the browser export)
 
 
@@ -121,6 +122,8 @@ class Attention(nn.Module):
             V = torch.cat([v1, V - v1], -1)
         Q = heads(torch.cat([q[..., ga.INNER], phi], -1), self.sq(qsn))
         K = heads(torch.cat([k[..., ga.INNER], psi], -1), self.sk(ksn))
+        if num.split:      # fused kernels want one width for all three
+            Q, K = (F.pad(t, (0, V.shape[-1] - t.shape[-1])) for t in (Q, K))
         m = mask[:, None]
         if num.fake:
             Q, K, V = (fake_round(t, num.fake) for t in (Q, K, V))
@@ -177,29 +180,39 @@ class Block(nn.Module):
 
     def forward(self, m, s, mm, ms, pose, valid, mvalid, causal, num):
         B, A, T = valid.shape
-        w = valid.float()[..., None]
-        # one centre per scene and time step, and one per agent over time
-        c_t = (pose[..., :2] * w).sum(1) / w.sum(1).clamp(min=1)
-        c_a = (pose[..., :2] * w).sum(2) / w.sum(2).clamp(min=1)
+        c_s, c_t, c_a = centres(pose[..., :2], valid)
+        at = lambda kind: num if kind in num.where else replace(num, dtype=torch.float32, fake="", split=False)
 
         flat = lambda x: x.transpose(1, 2).reshape(B, T * A, *x.shape[3:])
         back = lambda x: x.reshape(B, T, A, *x.shape[2:]).transpose(1, 2)
         # map attention: every agent state in the scene looks at the same map tokens
-        c_s = (pose[..., :2] * w).sum((1, 2)) / w.sum((1, 2)).clamp(min=1)
-        fm, fs = self.to_map(flat(m), flat(s), mm, ms, mvalid[:, None], c_s, num, flat(valid), mvalid)
+        fm, fs = self.to_map(flat(m), flat(s), mm, ms, mvalid[:, None], c_s, at("map"), flat(valid), mvalid)
         m, s = back(fm), back(fs)
         # agents of one time step
         per_t = lambda x: x.transpose(1, 2).reshape(B * T, A, *x.shape[3:])
         qm, qs = per_t(m), per_t(s)
-        qm, qs = self.to_agents(qm, qs, qm, qs, _safe(per_t(valid)[:, None]), c_t.reshape(-1, 2), num,
+        qm, qs = self.to_agents(qm, qs, qm, qs, _safe(per_t(valid)[:, None]), c_t.reshape(-1, 2), at("agents"),
                                 per_t(valid), per_t(valid))
         m, s = back(qm.reshape(B, T * A, *qm.shape[2:])), back(qs.reshape(B, T * A, -1))
         # one agent over time
         qm, qs = m.reshape(B * A, T, *m.shape[3:]), s.reshape(B * A, T, -1)
-        qm, qs = self.to_past(qm, qs, qm, qs, _safe(valid.reshape(B * A, 1, T) & causal), c_a.reshape(-1, 2), num,
+        qm, qs = self.to_past(qm, qs, qm, qs, _safe(valid.reshape(B * A, 1, T) & causal), c_a.reshape(-1, 2), at("past"),
                               valid.reshape(B * A, T), valid.reshape(B * A, T))
         m, s = self.mlp(qm.reshape(m.shape), qs.reshape(s.shape))
         return m, self.adapter(m, s, pose)
+
+
+def centres(xy, valid):
+    """One centre per attention call, made only from what every query in the call may already know.
+
+    xy (B, A, T, 2). Returns (B, 2) for the map, (B, T, 2) for the agents of a time step and (B, A, 2) for one
+    agent over time. The last one is where the agent was first seen, so it never changes and keys can be cached.
+    """
+    w = valid.to(xy.dtype)
+    mean = lambda w, dim: (xy * w[..., None]).sum(dim) / w.sum(dim).clamp(min=1)[..., None]
+    first = valid & (valid.cumsum(2) == 1)
+    start = valid & (torch.arange(valid.shape[2], device=valid.device) == valid.any(1).int().argmax(1)[:, None, None])
+    return mean(start.to(xy.dtype), (1, 2)), mean(w, 1), mean(first.to(xy.dtype), 2)
 
 
 def _safe(mask):

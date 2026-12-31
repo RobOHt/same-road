@@ -4,8 +4,9 @@ import type { Kind } from './worker';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const base = new URL('./', location.href).href, canvas = $<HTMLCanvasElement>('map'), g = canvas.getContext('2d')!;
-const STOPS: (number | 'city')[] = [0, 25, 50, 100, 200, 400, 1000, 'city'], TOTAL = 10.4e6;
-const NAME: Record<Kind, string> = { fp32: '32-bit', bf16: 'bf16', bf16_recentred: 'bf16, recentred', bf16_split: 'bf16, recentred and split' };
+const STOPS: (number | 'city')[] = [0, 25, 50, 100, 200, 400, 1000, 'city'];
+declare const MODEL_BYTES: Record<Kind, number>;
+const NAME: Record<Kind, string> = { fp32: '32-bit', bf16: 'bf16', bf16_mixed: 'bf16, repaired' };
 const DIRECTION = 0.7, TURN = Math.PI / 2;
 
 const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
@@ -15,18 +16,20 @@ const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let playing = !still, clock = still ? 11 : 0, last = 0;
 
 worker.onmessage = ({ data: m }) => {
-  if (m.type === 'bytes') { if (!ref || !cur) $('status').textContent = `Loading the ${NAME[m.kind as Kind]} model, ${Math.min(99, Math.round((m.n / TOTAL) * 100))}%`; return; }
+  if (m.type === 'bytes') { if (!ref || !cur) $('status').textContent = `Loading the ${NAME[m.kind as Kind]} model, ${(m.n / 1e6).toFixed(1)} of ${(MODEL_BYTES[m.kind as Kind] / 1e6).toFixed(1)} MB`; return; }
   waiting.get(m.id)?.(m); waiting.delete(m.id);
 };
-worker.onerror = () => { $('status').textContent = 'The model could not start in this browser. The measured results are below.'; };
-const ask = (frame: Pose, k: Kind) => new Promise<any>((done) => { const n = ++id; waiting.set(n, done); worker.postMessage({ id: n, scene: scenes[at], frame, kind: k, vocab, base }); });
+worker.onerror = () => { dead = true; for (const f of waiting.values()) f({ type: 'error', message: DEAD }); waiting.clear(); };
+const DEAD = 'The model could not start in this browser. The measured results are below.';
+let dead = false;
+const ask = (frame: Pose, k: Kind) => new Promise<any>((done) => { if (dead) return done({ type: 'error', message: DEAD }); const n = ++id; waiting.set(n, done); worker.postMessage({ id: n, scene: scenes[at], frame, kind: k, vocab, base }); });
 
 const frameOf = (s: Scene, stop: number | 'city'): Pose => (stop === 'city' ? [0, 0, 0] : stop === 0 ? s.origin : shift(s.origin, stop, DIRECTION, TURN));
 const label = (stop: number | 'city') => (stop === 'city' ? 'city map' : `${stop.toLocaleString('en')} m`);
 let ticket = 0;
 async function update() {
   const mine = ++ticket, scene = at, s = scenes[at], stop = STOPS[+$<HTMLInputElement>('shift').value];
-  $('far').textContent = label(stop);
+  $('far').textContent = label(stop); $('shift').setAttribute('aria-valuetext', label(stop));
   $('stage').setAttribute('aria-busy', 'true'); $('status').textContent = 'Predicting the next 5.5 seconds';
   cur = null; off = [];
   if (!refs.has(scene)) {
@@ -44,11 +47,11 @@ async function update() {
   const seen = off.filter((v) => v !== null) as number[], moved = seen.filter((v) => v > 1), n = moved.length;
   $('count').textContent = `${n} of ${seen.length}`;
   $('worst').textContent = n ? `${Math.max(...seen).toFixed(Math.max(...seen) < 10 ? 1 : 0)} m` : 'under 1 m';
-  $('status').textContent = `Computed in your browser in ${(r.ms / 1000).toFixed(1)} s, ${NAME[kind]}, origin ${stop === 'city' ? `${(Math.hypot(s.origin[0], s.origin[1]) / 1000).toFixed(1)} km away, at the zero point of the city map` : stop === 0 ? 'at the recording car' : `${label(stop)} away and turned by 90°`}.`;
+  $('status').textContent = `${n} of ${seen.length} paths changed. Computed in your browser in ${(r.ms / 1000).toFixed(1)} s, ${NAME[kind]}, origin ${stop === 'city' ? `${(Math.hypot(s.origin[0], s.origin[1]) / 1000).toFixed(1)} km away, at the zero point of the city map` : stop === 0 ? 'at the recording car' : `${label(stop)} away and turned by 90°`}.`;
   $('stage').removeAttribute('aria-busy');
   if (!still) clock = 0;
 }
-function fail(m: string) { $('status').textContent = `${m} Reload the page to try again.`; $('stage').removeAttribute('aria-busy'); }
+function fail(m: string) { cur = null; off = []; $('count').textContent = '–'; $('worst').textContent = '–'; $('status').textContent = `${m} Reload the page to try again.`; $('stage').removeAttribute('aria-busy'); }
 function resize() {
   const r = $('view').getBoundingClientRect(), d = Math.min(devicePixelRatio || 1, 2);
   canvas.width = Math.round(r.width * d); canvas.height = Math.round(r.height * d); g.setTransform(d, 0, 0, d, 0, 0);
