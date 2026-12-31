@@ -14,6 +14,7 @@ from .batch import NONE, features, make, prepare, to_frame
 from .model import Config, DriveModel, Numerics
 
 TYPES = {"fp32": torch.float32, "bf16": torch.bfloat16, "fp16": torch.float16}
+MOVING = 1.0  # m/s
 BANDS = [0, 25, 50, 75, 100, 150, 1e9]
 
 
@@ -43,7 +44,7 @@ class Tally:
     def __init__(self):
         self.r = []
 
-    def add(self, l, ref, y, dist, scene):
+    def add(self, l, ref, y, dist, scene, moving):
         ok = y >= 0
         p, q = l[ok].softmax(-1), ref[ok].softmax(-1)
         bad = ~torch.isfinite(l[ok]).all(-1)
@@ -51,10 +52,10 @@ class Tally:
         tv = torch.where(bad, 1.0, 0.5 * (p - q).abs().sum(-1))
         nll = -l[ok].log_softmax(-1).gather(-1, y[ok][:, None])[:, 0]
         s = scene[:, None, None].expand(ok.shape)[ok.cpu()]
-        self.r.append(torch.stack([flip.float().cpu(), tv.cpu(), nll.cpu(), bad.float().cpu(), dist[ok.cpu()], s.float()]))
+        self.r.append(torch.stack([flip.float().cpu(), tv.cpu(), nll.cpu(), bad.float().cpu(), dist[ok.cpu()], s.float(), moving[ok.cpu()].float()]))
 
     def table(self):
-        flip, tv, nll, bad, dist, scene = torch.cat(self.r, 1).double().numpy()
+        flip, tv, nll, bad, dist, scene, moving = torch.cat(self.r, 1).double().numpy()
         def row(m):
             if not m.any():
                 return None
@@ -65,8 +66,9 @@ class Tally:
         a, n = np.bincount(inv, flip), np.bincount(inv)
         pick = np.random.default_rng(0).integers(len(ids), size=(1000, len(ids)))
         ci = np.percentile(a[pick].sum(1) / n[pick].sum(1), [2.5, 97.5])
-        return dict(all=row(flip >= 0), flip_ci=[float(v) for v in ci],
-                    bands=[row((dist >= lo) & (dist < hi)) for lo, hi in zip(BANDS, BANDS[1:])])
+        return dict(all=row(flip >= 0), moving=row(moving > 0), flip_ci=[float(v) for v in ci],
+                    bands=[row((dist >= lo) & (dist < hi)) for lo, hi in zip(BANDS, BANDS[1:])],
+                    moving_bands=[row((moving > 0) & (dist >= lo) & (dist < hi)) for lo, hi in zip(BANDS, BANDS[1:])])
 
 
 def open_loop(model, d, n, device, shifts, seed=0, batch=16):
@@ -76,10 +78,11 @@ def open_loop(model, d, n, device, shifts, seed=0, batch=16):
         idx = np.arange(j, min(n, j + batch))
         ref, y = logits(model, d, idx, None, Numerics(), device)
         dist = torch.from_numpy(np.hypot(*to_frame(d["pose"][idx], d["origin"][idx])[:, :, :-1, :2].transpose(3, 0, 1, 2)))
+        fast = torch.from_numpy(np.hypot(*d["vel"][idx][:, :, :-1].transpose(3, 0, 1, 2)) > MOVING)
         for s, t, r in keys:
             f = np.zeros((len(idx), 3)) if s == "city" else frames(d, idx, s, seed)
             l, _ = logits(model, d, idx, f, Numerics(TYPES[t], r), device)
-            tall[s, t, r].add(l, ref, y, dist, torch.from_numpy(idx))
+            tall[s, t, r].add(l, ref, y, dist, torch.from_numpy(idx), fast)
     return {f"{s}|{t}|{'recentred' if r else 'plain'}": v.table() for (s, t, r), v in tall.items()}
 
 
@@ -116,7 +119,7 @@ def closed_loop(model, d, n, vocab, device, batch=16):
     truth_err, cv_err = [], []
     for t in TYPES:
         for r in (False, True):
-            gap = []
+            gap, going = [], []
             for j in range(0, n, batch):
                 idx = np.arange(j, min(n, j + batch))
                 ego = d["origin"][idx]
@@ -127,6 +130,7 @@ def closed_loop(model, d, n, vocab, device, batch=16):
                 b, _ = rollout(model, d, idx, moved, num, vocab, device)
                 g = np.hypot(*(a - b)[..., :2].transpose(3, 0, 1, 2))
                 gap.append(g[:, :, 11:][live].max(-1))
+                going.append((np.hypot(*d["vel"][idx][:, :, 10].transpose(2, 0, 1)) > MOVING)[live])
                 if t == "fp32" and not r:
                     real = to_frame(d["pose"][idx], ego); ok = live[..., None] & d["valid"][idx][:, :, 11:]
                     truth_err.append(np.hypot(*(a - real)[:, :, 11:, :2].transpose(3, 0, 1, 2))[ok])
@@ -136,9 +140,10 @@ def closed_loop(model, d, n, vocab, device, batch=16):
                     k = np.arange(1, 12) * 0.5
                     cv = real[:, :, 10:11, :2] + np.stack([vx[..., None] * k, vy[..., None] * k], -1)
                     cv_err.append(np.hypot(*(cv - real[:, :, 11:, :2]).transpose(3, 0, 1, 2))[ok])
-            g = np.concatenate(gap)
-            out[f"{t}|{'recentred' if r else 'plain'}"] = dict(agents=len(g), median=float(np.median(g)), p90=float(np.percentile(g, 90)),
-                                                              over_1m=float((g > 1).mean()), over_5m=float((g > 5).mean()))
+            g, go = np.concatenate(gap), np.concatenate(going)
+            row = lambda g: dict(agents=len(g), median=float(np.median(g)), p90=float(np.percentile(g, 90)),
+                                 over_1m=float((g > 1).mean()), over_5m=float((g > 5).mean()))
+            out[f"{t}|{'recentred' if r else 'plain'}"] = dict(all=row(g), moving=row(g[go]))
     out["ade_greedy"], out["ade_constant_velocity"] = float(np.concatenate(truth_err).mean()), float(np.concatenate(cv_err).mean())
     return out
 

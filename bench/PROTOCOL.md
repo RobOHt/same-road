@@ -17,4 +17,6 @@ Written on 2026-12-30, before the three models were trained and before any model
 3. The negative log likelihood of what really happened.
 4. The largest gap within 5.5 s between two greedy closed loop rollouts of one scene, one in the ego frame and one turned by 90 degrees and moved by 100 m (figure 3 of the paper).
 
+All of it for every road user and also for those faster than 1 m/s, because a parked car's next action is easy. (Added after a look at 32 development scenes and before any test scene was used.)
+
 **Reported whatever the result.** If the bf16 model learned to cope, or if the effect is too small to change the likelihood, that goes on the page. Intervals are bootstrapped over scenes.
