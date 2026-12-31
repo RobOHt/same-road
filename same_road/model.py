@@ -16,6 +16,7 @@ class Numerics:
     """How attention is computed. It never changes the weights or the exact-arithmetic result."""
     dtype: torch.dtype = torch.float32   # type of queries, keys and values inside the attention kernel
     recentre: bool = False               # move each attention call to the centroid of its own queries, and balance r^2
+    split: bool = False                  # carry distance terms and values as a coarse and a fine half (twice the width)
     fake: str = ""                       # "bf16" or "fp16": round by hand instead (for the browser export)
 
 
@@ -108,20 +109,29 @@ class Attention(nn.Module):
         if kok is not None:
             k, v = k * kok[..., None, None], v * kok[..., None, None]
         phi, psi = distance_features(q, k, self.c.eps, BALANCE if num.recentre else 1.0)
-        split = lambda mv, s: torch.cat([mv.unflatten(-2, (self.h, -1)).flatten(-2),
+        heads = lambda mv, s: torch.cat([mv.unflatten(-2, (self.h, -1)).flatten(-2),
                                          s.unflatten(-1, (self.h, -1))], -1).transpose(1, 2)
-        Q = split(torch.cat([q[..., ga.INNER], phi], -1), self.sq(qsn))
-        K = split(torch.cat([k[..., ga.INNER], psi], -1), self.sk(ksn))
-        V = split(v, self.sv(ksn))
+        V = heads(v, self.sv(ksn))
+        scale = V.shape[-1] ** -0.5
+        if num.split:
+            low = (lambda t: fake_round(t, num.fake)) if num.fake else (lambda t: t.to(num.dtype).to(t.dtype))
+            # a b = (a1 + a2)(b1 + b2), with a1 the rounded value and a2 what rounding lost. a2 b2 is too small to matter.
+            a, b, v1 = low(phi), low(psi), low(V)
+            phi, psi = torch.cat([a, a, phi - a], -1), torch.cat([b, psi - b, b], -1)
+            V = torch.cat([v1, V - v1], -1)
+        Q = heads(torch.cat([q[..., ga.INNER], phi], -1), self.sq(qsn))
+        K = heads(torch.cat([k[..., ga.INNER], psi], -1), self.sk(ksn))
         m = mask[:, None]
         if num.fake:
             Q, K, V = (fake_round(t, num.fake) for t in (Q, K, V))
-            logit = fake_round(Q @ K.transpose(-1, -2) * Q.shape[-1] ** -0.5, num.fake)
+            logit = fake_round(Q @ K.transpose(-1, -2) * scale, num.fake)
             w = torch.softmax(logit.masked_fill(~m, -1e9), -1)
             out = fake_round(w @ V, num.fake)
         else:
             Q, K, V = (t.to(num.dtype) for t in (Q, K, V))
-            out = F.scaled_dot_product_attention(Q, K, V, attn_mask=m).to(qm.dtype)
+            out = F.scaled_dot_product_attention(Q, K, V, attn_mask=m, scale=scale).to(qm.dtype)
+        if num.split:
+            out = sum(out.chunk(2, -1))
         out = out.transpose(1, 2)
         n = 8 * self.c.mv // self.h
         om, os = out[..., :n].reshape(*qm.shape), out[..., n:].reshape(*qs.shape)

@@ -18,14 +18,28 @@ def scene(d, i, title=""):
                 vel=r(d["vel"][i][keep]), map=r(np.concatenate([d["mpose"][i], d["mfeats"][i]], -1)[m], 4))
 
 
+def rule(d, start=512, count=4, moving=8):
+    """The first scenes after the scored ones with enough moving road users, so that nobody picks them by result."""
+    out = []
+    for i in range(start, len(d["cls"])):
+        now = d["valid"][i][:, 10]
+        go = int((now & (np.hypot(*d["vel"][i][:, 10].T) > 1)).sum())
+        if go >= moving:
+            out.append((i, f"{go} moving, {int(now.sum()) - go} still"))
+        if len(out) == count:
+            return out
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("run"); ap.add_argument("--data", default="data/test.npz"); ap.add_argument("--pick", default="0:")
+    ap.add_argument("run"); ap.add_argument("--data", default="data/test.npz"); ap.add_argument("--pick", default="", help="index:title|index:title, or empty for the rule")
     ap.add_argument("--out", default="web/public"); ap.add_argument("--fixture", default="")
     a = ap.parse_args()
     model, vocab, _ = load(a.run, "cpu")
     d = prepare(a.data, vocab)
-    picks = [p.split(":", 1) for p in a.pick.split("|")]
+    picks = [p.split(":", 1) for p in a.pick.split("|")] if a.pick else rule(d)
+    print("scenes", picks)
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     sc = [scene(d, int(i), t) for i, t in picks]
     (out / "scenes.json").write_text(json.dumps(sc, separators=(",", ":")))

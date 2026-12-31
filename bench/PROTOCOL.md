@@ -10,7 +10,7 @@ Written on 2026-12-30, before the three models were trained and before any model
 
 **Reference.** The same weights, fp32 attention, in the ego vehicle's first pose, which is the frame the paper uses.
 
-**Measured on every test model, for fp32, bf16 and fp16, plain and recentred.**
+**Measured on every test model, for fp32, bf16 and fp16, plain, recentred, and recentred and split.**
 
 1. How often the most likely next action changes when the origin is moved by 0, 50, 100, 200, 400 and 1,000 m in a random direction and turned by a random angle, and in raw city coordinates. A result that is not a number counts as changed.
 2. The same at shift 0, split by how far the road user is from the ego vehicle's start.
@@ -18,5 +18,7 @@ Written on 2026-12-30, before the three models were trained and before any model
 4. The largest gap within 5.5 s between two greedy closed loop rollouts of one scene, one in the ego frame and one turned by 90 degrees and moved by 100 m (figure 3 of the paper).
 
 All of it for every road user and also for those faster than 1 m/s, because a parked car's next action is easy. (Added after a look at 32 development scenes and before any test scene was used.)
+
+**Splitting** was added on 2026-12-30 at 22:50, after development scenes showed what recentring leaves (about 9% of moving road users' predictions at 200 m) and where it comes from, and before any test scene was scored. Distance terms and values go through the same kernel as a coarse and a fine half, which doubles the width.
 
 **Reported whatever the result.** If the bf16 model learned to cope, or if the effect is too small to change the likelihood, that goes on the page. Intervals are bootstrapped over scenes.

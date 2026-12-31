@@ -10,11 +10,11 @@ import numpy as np
 import torch
 
 from .batch import make, prepare
-from .evaluate import load
+from .evaluate import MODES, load
 from .model import Config, DriveModel, Numerics
 
 NAMES = ["pose", "feats", "cls", "prev", "valid", "mpose", "mfeats", "mvalid"]
-VARIANTS = {"fp32": ("", False), "bf16": ("bf16", False), "bf16_recentred": ("bf16", True)}
+VARIANTS = {"fp32": ("", "plain"), "bf16": ("bf16", "plain"), "bf16_recentred": ("bf16", "recentred"), "bf16_split": ("bf16", "split")}
 
 
 class Wrap(torch.nn.Module):
@@ -30,15 +30,15 @@ def export(model, x, out):
     out.mkdir(parents=True, exist_ok=True)
     A, M = torch.export.Dim("agents", min=2, max=32), torch.export.Dim("pieces", min=2, max=256)
     dyn = tuple({1: M} if k.startswith("m") else {1: A} for k in NAMES)
-    for name, (fake, rec) in VARIANTS.items():
-        torch.onnx.export(Wrap(model, Numerics(fake=fake, recentre=rec)), tuple(x[k] for k in NAMES), str(out / f"{name}.onnx"),
+    for name, (fake, mode) in VARIANTS.items():
+        torch.onnx.export(Wrap(model, Numerics(fake=fake, **MODES[mode])), tuple(x[k] for k in NAMES), str(out / f"{name}.onnx"),
                           input_names=NAMES, output_names=["logits"], opset_version=18, dynamic_shapes=(dyn,), dynamo=True, external_data=False, verbose=False)
 
 
 def check(model, d, out, scenes):
     import onnxruntime as ort
     real = {"": torch.float32, "bf16": torch.bfloat16}
-    for name, (fake, rec) in VARIANTS.items():
+    for name, (fake, mode) in VARIANTS.items():
         s = ort.InferenceSession(str(out / f"{name}.onnx"), providers=["CPUExecutionProvider"])
         agree, flips_r, flips_o, n = 0, 0, 0, 0
         for i in range(scenes):
@@ -49,7 +49,7 @@ def check(model, d, out, scenes):
                 ok = (y >= 0)
                 with torch.no_grad():
                     ref = model(**x0)[:, :, :-1][ok].argmax(-1)
-                    t = model(**x, num=Numerics(real[fake], rec))[:, :, :-1][ok].nan_to_num(-1e9).argmax(-1)
+                    t = model(**x, num=Numerics(real[fake], **MODES[mode]))[:, :, :-1][ok].nan_to_num(-1e9).argmax(-1)
                 o = torch.from_numpy(s.run(None, {k: x[k].numpy() for k in NAMES})[0])[:, :, :-1][ok].nan_to_num(-1e9).argmax(-1)
                 agree += (t == o).sum().item(); flips_r += (t != ref).sum().item(); flips_o += (o != ref).sum().item(); n += len(t)
         print(f"{name:16s} same top action as PyTorch {agree / n:.4f}   changed from the reference: PyTorch {flips_r / n:.4f}, ONNX {flips_o / n:.4f}")

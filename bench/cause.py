@@ -20,12 +20,12 @@ PARTS = ["nothing", "distance terms", "other query and key terms", "values", "ev
 def patched(part, distance):
     r = lambda t: t.bfloat16().float()
 
-    def attention(q, k, v, attn_mask=None):
+    def attention(q, k, v, attn_mask=None, scale=None):
         a, b = distance, ~distance
         all_, d, o = part == "everything", part == "distance terms", part == "other query and key terms"
         near = (r(q[..., a]) @ r(k[..., a]).mT) if all_ or d else q[..., a] @ k[..., a].mT
         rest = (r(q[..., b]) @ r(k[..., b]).mT) if all_ or o else q[..., b] @ k[..., b].mT
-        w = ((near + rest) * q.shape[-1] ** -0.5).masked_fill(~attn_mask, -torch.inf).softmax(-1)
+        w = ((near + rest) * scale).masked_fill(~attn_mask, -torch.inf).softmax(-1)
         return w @ (r(v) if all_ or part == "values" else v)
     return attention
 

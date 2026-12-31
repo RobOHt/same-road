@@ -122,6 +122,16 @@ def move(s, th, t):
     return {**s, "pose": mv(s["pose"]), "mpose": mv(s["mpose"])}
 
 
+def test_splitting_is_far_closer_to_the_exact_answer():
+    f, s = trained_like().float(), {k: v.float() if v.is_floating_point() else v for k, v in scene().items()}
+    v, ref = s["valid"], None
+    ref = f(**s)
+    gap = lambda **k: (f(**s, num=Numerics(torch.bfloat16, **k)) - ref)[v].abs().mean()
+    assert gap(recentre=True, split=True) < 0.5 * gap(recentre=True)
+    fake = f(**s, num=Numerics(recentre=True, split=True, fake="bf16"))
+    assert (fake - ref)[v].abs().mean() < 0.5 * gap(recentre=True)
+
+
 @pytest.mark.parametrize("recentre", [False, True])
 def test_whole_model_is_invariant_and_recentring_changes_nothing(recentre):
     f, s = trained_like(), scene()

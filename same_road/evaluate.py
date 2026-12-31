@@ -14,6 +14,8 @@ from .batch import NONE, features, make, prepare, to_frame
 from .model import Config, DriveModel, Numerics
 
 TYPES = {"fp32": torch.float32, "bf16": torch.bfloat16, "fp16": torch.float16}
+MODES = {"plain": {}, "recentred": dict(recentre=True), "split": dict(recentre=True, split=True)}
+SETTINGS = [(t, m) for t in TYPES for m in MODES if (t, m) != ("fp32", "split")]
 MOVING = 1.0  # m/s
 BANDS = [0, 25, 50, 75, 100, 150, 1e9]
 
@@ -72,18 +74,18 @@ class Tally:
 
 
 def open_loop(model, d, n, device, shifts, seed=0, batch=16):
-    keys = [(s, t, r) for s in shifts for t in TYPES for r in (False, True)]
+    keys = [(s, t, m) for s in shifts for t, m in SETTINGS]
     tall = {k: Tally() for k in keys}
     for j in range(0, n, batch):
         idx = np.arange(j, min(n, j + batch))
         ref, y = logits(model, d, idx, None, Numerics(), device)
         dist = torch.from_numpy(np.hypot(*to_frame(d["pose"][idx], d["origin"][idx])[:, :, :-1, :2].transpose(3, 0, 1, 2)))
         fast = torch.from_numpy(np.hypot(*d["vel"][idx][:, :, :-1].transpose(3, 0, 1, 2)) > MOVING)
-        for s, t, r in keys:
+        for s, t, m in keys:
             f = np.zeros((len(idx), 3)) if s == "city" else frames(d, idx, s, seed)
-            l, _ = logits(model, d, idx, f, Numerics(TYPES[t], r), device)
-            tall[s, t, r].add(l, ref, y, dist, torch.from_numpy(idx), fast)
-    return {f"{s}|{t}|{'recentred' if r else 'plain'}": v.table() for (s, t, r), v in tall.items()}
+            l, _ = logits(model, d, idx, f, Numerics(TYPES[t], **MODES[m]), device)
+            tall[s, t, m].add(l, ref, y, dist, torch.from_numpy(idx), fast)
+    return {f"{s}|{t}|{m}": v.table() for (s, t, m), v in tall.items()}
 
 
 @torch.no_grad()
@@ -117,33 +119,32 @@ def closed_loop(model, d, n, vocab, device, batch=16):
     """The paper's figure 3 as a number: the same scene in the ego frame and turned by 90 degrees and moved by 100 m."""
     out = {}
     truth_err, cv_err = [], []
-    for t in TYPES:
-        for r in (False, True):
-            gap, going = [], []
-            for j in range(0, n, batch):
-                idx = np.arange(j, min(n, j + batch))
-                ego = d["origin"][idx]
-                c, s = np.cos(ego[:, 2]), np.sin(ego[:, 2])
-                moved = ego + np.stack([-100 * c, -100 * s, np.full(len(idx), -np.pi / 2)], -1)
-                num = Numerics(TYPES[t], r)
-                a, live = rollout(model, d, idx, ego, num, vocab, device)
-                b, _ = rollout(model, d, idx, moved, num, vocab, device)
-                g = np.hypot(*(a - b)[..., :2].transpose(3, 0, 1, 2))
-                gap.append(g[:, :, 11:][live].max(-1))
-                going.append((np.hypot(*d["vel"][idx][:, :, 10].transpose(2, 0, 1)) > MOVING)[live])
-                if t == "fp32" and not r:
-                    real = to_frame(d["pose"][idx], ego); ok = live[..., None] & d["valid"][idx][:, :, 11:]
-                    truth_err.append(np.hypot(*(a - real)[:, :, 11:, :2].transpose(3, 0, 1, 2))[ok])
-                    v = to_frame(d["pose"][idx], ego)[:, :, 10, 2]
-                    fe = features(d["pose"][idx], d["vel"][idx], d["size"][idx])[:, :, 10, 1:3] * 10
-                    vx, vy = fe[..., 0] * np.cos(v) - fe[..., 1] * np.sin(v), fe[..., 0] * np.sin(v) + fe[..., 1] * np.cos(v)
-                    k = np.arange(1, 12) * 0.5
-                    cv = real[:, :, 10:11, :2] + np.stack([vx[..., None] * k, vy[..., None] * k], -1)
-                    cv_err.append(np.hypot(*(cv - real[:, :, 11:, :2]).transpose(3, 0, 1, 2))[ok])
-            g, go = np.concatenate(gap), np.concatenate(going)
-            row = lambda g: dict(agents=len(g), median=float(np.median(g)), p90=float(np.percentile(g, 90)),
-                                 over_1m=float((g > 1).mean()), over_5m=float((g > 5).mean()))
-            out[f"{t}|{'recentred' if r else 'plain'}"] = dict(all=row(g), moving=row(g[go]))
+    for t, m in SETTINGS:
+        gap, going = [], []
+        for j in range(0, n, batch):
+            idx = np.arange(j, min(n, j + batch))
+            ego = d["origin"][idx]
+            c, s = np.cos(ego[:, 2]), np.sin(ego[:, 2])
+            moved = ego + np.stack([-100 * c, -100 * s, np.full(len(idx), -np.pi / 2)], -1)
+            num = Numerics(TYPES[t], **MODES[m])
+            a, live = rollout(model, d, idx, ego, num, vocab, device)
+            b, _ = rollout(model, d, idx, moved, num, vocab, device)
+            g = np.hypot(*(a - b)[..., :2].transpose(3, 0, 1, 2))
+            gap.append(g[:, :, 11:][live].max(-1))
+            going.append((np.hypot(*d["vel"][idx][:, :, 10].transpose(2, 0, 1)) > MOVING)[live])
+            if (t, m) == ("fp32", "plain"):
+                real = to_frame(d["pose"][idx], ego); ok = live[..., None] & d["valid"][idx][:, :, 11:]
+                truth_err.append(np.hypot(*(a - real)[:, :, 11:, :2].transpose(3, 0, 1, 2))[ok])
+                v = to_frame(d["pose"][idx], ego)[:, :, 10, 2]
+                fe = features(d["pose"][idx], d["vel"][idx], d["size"][idx])[:, :, 10, 1:3] * 10
+                vx, vy = fe[..., 0] * np.cos(v) - fe[..., 1] * np.sin(v), fe[..., 0] * np.sin(v) + fe[..., 1] * np.cos(v)
+                k = np.arange(1, 12) * 0.5
+                cv = real[:, :, 10:11, :2] + np.stack([vx[..., None] * k, vy[..., None] * k], -1)
+                cv_err.append(np.hypot(*(cv - real[:, :, 11:, :2]).transpose(3, 0, 1, 2))[ok])
+        g, go = np.concatenate(gap), np.concatenate(going)
+        row = lambda g: dict(agents=len(g), median=float(np.median(g)), p90=float(np.percentile(g, 90)),
+                             over_1m=float((g > 1).mean()), over_5m=float((g > 5).mean()))
+        out[f"{t}|{m}"] = dict(all=row(g), moving=row(g[go]))
     out["ade_greedy"], out["ade_constant_velocity"] = float(np.concatenate(truth_err).mean()), float(np.concatenate(cv_err).mean())
     return out
 

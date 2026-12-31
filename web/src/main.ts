@@ -5,7 +5,7 @@ import type { Kind } from './worker';
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const base = new URL('./', location.href).href, canvas = $<HTMLCanvasElement>('map'), g = canvas.getContext('2d')!;
 const STOPS: (number | 'city')[] = [0, 25, 50, 100, 200, 400, 1000, 'city'], TOTAL = 10.4e6;
-const NAME: Record<Kind, string> = { fp32: '32-bit', bf16: 'bf16', bf16_recentred: 'bf16 with recentring' };
+const NAME: Record<Kind, string> = { fp32: '32-bit', bf16: 'bf16', bf16_recentred: 'bf16, recentred', bf16_split: 'bf16, recentred and split' };
 const DIRECTION = 0.7, TURN = Math.PI / 2;
 
 const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });

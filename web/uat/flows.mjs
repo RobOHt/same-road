@@ -22,15 +22,16 @@ console.log(`first answer after ${((Date.now() - t0) / 1000).toFixed(1)} s, ${fi
 check(/Computed in your browser/.test(first.status), 'the first prediction is computed on load');
 await p.waitForTimeout(1500); await shot('top');
 const scenes = await p.locator('#scenes button').count(); check(scenes >= 3, `${scenes} scenes`);
-let plain = 0, fixed = 0;
+let plain = 0, fixed = 0, best = 0;
 for (let i = 0; i < scenes; i++) {
   await press(p.locator('#scenes button').nth(i));
   await kind('fp32'); const a = await slide(4); check(a.n === 0, `scene ${i + 1}: 32-bit does not care about 200 m`);
-  const r = await kind('bf16'); const f = await kind('bf16_recentred');
-  console.log(`     bf16 ${r.n} of ${r.of}, recentred ${f.n} of ${f.of}`); plain += r.n; fixed += f.n;
+  const r = await kind('bf16'); const f = await kind('bf16_recentred'), h = await kind('bf16_split');
+  console.log(`     bf16 ${r.n} of ${r.of}, recentred ${f.n}, split ${h.n}`); plain += r.n; fixed += f.n; best += h.n;
   check(f.n <= r.n, `scene ${i + 1}: recentring is no worse`);
 }
 check(plain > 3 * fixed && plain > 0, `over all scenes bf16 moves ${plain} paths and recentred ${fixed}`);
+check(best <= fixed, `split moves ${best}`);
 await kind('bf16'); const city = await slide(7); check(/km away/.test(city.status), 'raw city map'); await shot('city');
 // a fast change of mind must end on the last choice
 for (const v of [1, 3, 5, 0]) await p.locator('#shift').evaluate((e, v) => { e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); }, String(v));

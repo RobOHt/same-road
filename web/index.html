@@ -16,10 +16,10 @@
     <div id="view"><canvas id="map" role="img" aria-label="A road scene from above with predicted paths of the road users"></canvas></div>
     <div class="key"><span><i style="--k:#fff"></i>32-bit, origin at the recording car</span><span><i style="--k:#ff5a36"></i>your setting, where it ends up over 1 m away</span><span><i style="--k:#ffd400"></i>recording car at the start</span></div>
     <div class="panel">
+      <div><b>Paths that changed by over 1 m</b><div class="score"><span><b id="count">&nbsp;</b></span><span>up to <b id="worst">&nbsp;</b></span><button id="play">Pause</button></div></div>
       <div><label for="shift">Origin moved by <output id="far" for="shift">200 m</output></label><input type="range" id="shift" min="0" max="7" step="1" value="4"></div>
-      <div id="kinds"><b>Numbers inside attention</b><div class="row"><button data-kind="fp32" aria-pressed="false">32-bit</button><button data-kind="bf16" aria-pressed="true">bf16</button><button data-kind="bf16_recentred" aria-pressed="false">bf16, recentred</button></div></div>
+      <div id="kinds"><b>Numbers inside attention</b><div class="row"><button data-kind="fp32" aria-pressed="false">32-bit</button><button data-kind="bf16" aria-pressed="true">bf16</button><button data-kind="bf16_recentred" aria-pressed="false">bf16, recentred</button><button data-kind="bf16_split" aria-pressed="false">recentred and split</button></div></div>
       <div><b>Scene</b><div class="row" id="scenes"></div></div>
-      <div><b>Road users whose path changed by over 1 m</b><div class="score"><span><b id="count">&nbsp;</b></span><span>largest change <b id="worst">&nbsp;</b></span><button id="play">Pause</button></div></div>
       <p id="status" role="status">Loading</p>
     </div>
   </section>
@@ -36,7 +36,7 @@
 <section class="band grey" id="results">
   <h2>What it does to a trained model</h2>
   <p style="max-width:760px;margin-inline:max(0px,(100% - 1180px)/2) auto">Share of next-step predictions that change for road users faster than 1 m/s, against the same weights in 32-bit with the origin at the recording car. {{n0 a.scenes}} test scenes the model never saw.</p>
-  <p class="legend"><span>bf16</span><span class="ok">bf16, recentred</span></p>
+  <p class="legend"><span>bf16</span><span class="ok">bf16, recentred</span><span class="best">bf16, recentred and split</span></p>
   <div class="chart" data-shifts>
     <!--bars-->
   </div>
@@ -44,24 +44,23 @@
 
 <section class="band text">
   <h2>The recording car's own frame helps, up to a point</h2>
-  <div><p>Waabi's paper says it uses the first pose of the ego vehicle as the origin for numerical stability, and does not say which number type it used. That choice protects whatever is near the ego vehicle. For moving road users 150 m away or more, {{pct a.open["0|bf16|plain"].moving_bands[5].flip}} of the predictions still change in bf16, against {{pct a.open["0|bf16|plain"].moving_bands[0].flip}} within 25 m.</p></div>
-  <div><p>In fp16 there is a second problem. The format ends at 65,504, and a squared distance passes that at 256 m. With the origin 200 m away, {{pct a.open["200|fp16|plain"].all.bad}} of all predictions were not a number.</p></div>
+  <div><p>Waabi's paper uses the first pose of the ego vehicle as the origin, for numerical stability, and does not say which number type it used. That choice protects whatever is near the ego vehicle. In that frame bf16 still changes {{pct a.open["0|bf16|plain"].moving_bands[3].flip}} of the predictions for moving road users 75 to 100 m away, against {{pct a.open["0|bf16|plain"].moving_bands[0].flip}} within 25 m.</p></div>
+  <div><p>fp16 keeps more digits but ends at 65,504, and a squared distance passes that at 256 m. With the origin moved by 200 m, {{pct a.open["200|fp16|plain"].all.bad}} of the predictions were not a number. In the ego vehicle's frame it was {{pct a.open["0|fp16|plain"].all.bad}}.</p></div>
 </section>
 
 <section class="band grey text" id="repair">
-  <h2>The repair is a subtraction</h2>
-  <div><p>The answer does not depend on the origin in exact arithmetic, so each attention call may choose its own. I move queries, keys and values to the average position of that call's queries, in 32-bit, and move the result back. A car looking at its own past is then a few metres from its origin wherever it drives.</p>
-  <p>The weights stay as they are. It works on a model that is already trained.</p></div>
+  <h2>The first repair is a subtraction</h2>
+  <div><p>In exact arithmetic the origin makes no difference, so each attention call may pick its own. I move queries, keys and values to the average position of that call's queries, in 32-bit, and move the result back. A car looking at its own past is then a few metres from the origin wherever it drives.</p>
+  <p>For fp16, r² × 1 also becomes r²/64 × 64. That is the same number, and it fits up to 2 km.</p></div>
   <div><pre><code>c = positions.mean(1)            # fp32
 q, k, v = (translate(m, -c) for m in (q, k, v))
 out = attention(q.bfloat16(), k.bfloat16(), v.bfloat16())
-out = translate(out, c)</code></pre>
-  <p>For fp16, r² × 1 becomes r²/64 × 64. That is the same number, and it fits up to 2 km.</p></div>
-  <div class="whole"><h3>Three models, one seed</h3>
-  <div class="scroll"><table><thead><tr><th>Attention in training</th><th>Test loss in 32-bit</th><th>Run in bf16, changed at 0 m</th><th>at 200 m</th><th>at 200 m, recentred</th></tr></thead><tbody>
-  <tr><td>32-bit</td><td>{{n3 a.open["0|fp32|plain"].all.nll}}</td><td>{{pct a.open["0|bf16|plain"].moving.flip}}</td><td>{{pct a.open["200|bf16|plain"].moving.flip}}</td><td>{{pct a.open["200|bf16|recentred"].moving.flip}}</td></tr>
-  <tr><td>bf16</td><td>{{n3 b.open["0|fp32|plain"].all.nll}}</td><td>{{pct b.open["0|bf16|plain"].moving.flip}}</td><td>{{pct b.open["200|bf16|plain"].moving.flip}}</td><td>{{pct b.open["200|bf16|recentred"].moving.flip}}</td></tr>
-  <tr><td>bf16, recentred</td><td>{{n3 c.open["0|fp32|plain"].all.nll}}</td><td>{{pct c.open["0|bf16|plain"].moving.flip}}</td><td>{{pct c.open["200|bf16|plain"].moving.flip}}</td><td>{{pct c.open["200|bf16|recentred"].moving.flip}}</td></tr>
+out = translate(out, c)</code></pre></div>
+  <div><h3>The second one costs width</h3><p>Wide scenes still lose digits after that. So the distance terms and the values can go through the same kernel twice, once rounded and once as what the rounding lost. Queries, keys and values become twice as wide.</p></div>
+  <div><h3>No retraining</h3><p>Neither repair touches the weights. In fp16, recentring alone is enough here, with {{pct a.open["200|fp16|recentred"].moving.flip}} of the predictions changed at 200 m.</p></div>
+  <div class="whole"><h3>Test loss with the origin moved by 200 m, for three models from one seed</h3>
+  <div class="scroll"><table><thead><tr><th>Attention in training</th><th>32-bit</th><th>bf16</th><th>recentred</th><th>and split</th></tr></thead><tbody>
+  <!--rows-->
   </tbody></table></div></div>
 </section>
 
