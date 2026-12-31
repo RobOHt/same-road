@@ -34,7 +34,7 @@ In fp16 most of these are not a number at all.
   | own past | up to 22 | 26.6% | 62.8% |
 
 - **The ego vehicle's frame helps near the ego vehicle.** The paper uses it for numerical stability. In it, bf16 everywhere changes 8.1% of the predictions within 25 m and 46.1% at 75 to 100 m.
-- **Paths drift apart.** Over 5.5 s of closed loop, with the origin moved by 100 m and the map turned by 90 degrees, 94.4% of 888 moving road users end up on a path more than 1 m from the other one. Repaired it is 0%, in fp32 0%.
+- **Paths drift apart.** Over 5.5 s of closed loop, with the origin moved by 100 m and the map turned by 90 degrees, 94.4% of 888 moving road users end up on a path more than 1 m from the other one. Repaired it is 0 of them, and in fp32 0.
 - **It costs accuracy.** At 200 m the test loss over all road users goes from 0.756 to 1.821, and to 0.757 repaired.
 - **Training in bf16 helps and does not cure it.** All of the above is for a model trained in fp32. One trained in bf16 from the same seed changes 3.7% in the ego frame and 22.3% at 200 m. It ended with a test loss of 0.781, against 0.756 for fp32 and 0.753 for the repaired recipe. That is one seed each, so the order could be chance.
 - **Kilometres away, fp32 is not enough either.** In raw city coordinates it changes 10.3%, and 0.1% with recentring.

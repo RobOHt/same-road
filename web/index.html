@@ -29,7 +29,7 @@
 <section class="band text">
   <h2>Two large numbers that should cancel</h2>
   <div><p>The model has to know how far apart two things are. It gets there with an ordinary dot product, which is what makes it fast. The squared distance is written as three terms, and each of them grows with the distance from the origin.</p>
-  <p>bf16 keeps 8 significant bits. Take a car 150 m from the origin and the place it was a moment before, half a metre back. The squared distance is 0.25. Even the same point comes out 56 away from itself.</p></div>
+  <p>bf16 keeps 8 significant bits. Take a car 150 m from the origin and the place it was a moment before, half a metre further out. The squared distance is 0.25. Even the same point comes out 56 away from itself.</p></div>
   <div class="sum"><div>in 32-bit&ensp;22,650.25 + 22,500 − 45,150 = 0.25</div><div>in bf16&ensp;22,656 + 22,528 − 45,000 = <em>184</em></div></div>
 </section>
 
@@ -38,7 +38,7 @@
   <p class="wide">Share of next-step predictions that change for road users faster than 1 m/s, against the same weights in 32-bit with the origin at the recording car. {{n0 a.open["0|fp32|plain"].moving.n}} predictions from {{n0 a.scenes}} test scenes the model never saw. The moved maps are also turned by a random angle.</p>
   <p class="legend"><span>bf16</span><span class="ok">bf16, repaired</span></p>
   <div class="chart"><!--bars--></div>
-  <p class="wide" style="margin-top:26px">Over 5.5 seconds the paths drift apart. With the origin moved by 100 m and the map turned by 90 degrees, {{pct a.closed["bf16|plain"].moving.over_1m}} of the moving road users take a path more than 1 m from the other one. Repaired it is {{pct a.closed["bf16|mixed"].moving.over_1m}}.</p>
+  <p class="wide" style="margin-top:26px">Over 5.5 seconds the paths drift apart. With the origin moved by 100 m and the map turned by 90 degrees, {{pct a.closed["bf16|plain"].moving.over_1m}} of the moving road users take a path more than 1 m from the other one. With the repair, {{n0 a.closed["bf16|mixed"].moving.over_1m * a.closed["bf16|mixed"].moving.agents}} of {{n0 a.closed["bf16|mixed"].moving.agents}} do.</p>
 </section>
 
 <section class="band text">
