@@ -1,6 +1,6 @@
 # Test protocol
 
-Written on 2026-12-30, while the first model was still training and before any trained model was run on the test scenes. Earlier runs on development scenes with a model trained for 40 steps were used to find bugs in the evaluation.
+Written on 2026-12-30, before the three models were trained and before any model was run on the test scenes. Earlier runs on development scenes with a model trained for 40 steps were used to find bugs in the evaluation.
 
 **Question.** DriveGATr's attention gives the same answer wherever the origin of the map is, in exact arithmetic. Does a trained model still do so when the attention kernel works in half precision, and does moving each attention call to its own centre repair it?
 
